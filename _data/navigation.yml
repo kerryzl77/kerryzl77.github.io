@@ -23,8 +23,8 @@ main:
   - title: "CV"
     url: /cv/
 
-  - title: "Deep Learning"
-    url: /DeepLearningJulia/
+  - title: "Deep Learning with Julia"
+    url: /deeplearning-julia/
     
   # - title: "Guide"
   #   url: /markdown/
