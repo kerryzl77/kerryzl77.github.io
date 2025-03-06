@@ -24,7 +24,7 @@ main:
     url: /cv/
 
   - title: "Deep Learning with Julia"
-    url: /deeplearning-julia/DeepLearningJulia
+    url: /deeplearning-julia/
     
   # - title: "Guide"
   #   url: /markdown/
