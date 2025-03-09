@@ -64,16 +64,15 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 
 
 <script src="/assets/DeepLearning-Julia_files/libs/clipboard/clipboard.min.js"></script>
-<!-- <script src="/assets/DeepLearning-Julia_files/libs/quarto-html/quarto.js"></script> -->
-<!-- <script src="/assets/DeepLearning-Julia_files/libs/quarto-html/popper.min.js"></script> -->
-<!-- <script src="/assets/DeepLearning-Julia_files/libs/quarto-html/tippy.umd.min.js"></script> -->
+<script src="/assets/DeepLearning-Julia_files/libs/quarto-html/quarto.js"></script>
+<script src="/assets/DeepLearning-Julia_files/libs/quarto-html/popper.min.js"></script>
+<script src="/assets/DeepLearning-Julia_files/libs/quarto-html/tippy.umd.min.js"></script>
 <script src="/assets/DeepLearning-Julia_files/libs/quarto-html/anchor.min.js"></script>
 <link href="/assets/DeepLearning-Julia_files/libs/quarto-html/tippy.css" rel="stylesheet">
 <link href="/assets/DeepLearning-Julia_files/libs/quarto-html/quarto-syntax-highlighting-549806ee2085284f45b00abea8c6df48.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="/assets/DeepLearning-Julia_files/libs/bootstrap/bootstrap.min.js"></script>
 <link href="/assets/DeepLearning-Julia_files/libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="/assets/DeepLearning-Julia_files/libs/bootstrap/bootstrap-973236bd072d72a04ee9cd82dcc9cb29.min.css" rel="stylesheet" id="quarto-bootstrap" data-mode="light">
-<!-- <link href="/assets/DeepLearning-Julia_files/libs/bootstrap/bootstrap-973236bd072d72a04ee9cd82dcc9cb29.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light"> -->
+<link href="/assets/DeepLearning-Julia_files/libs/bootstrap/bootstrap-973236bd072d72a04ee9cd82dcc9cb29.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 
 
 
@@ -81,8 +80,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 
 <body>
 
-<!-- <div id="quarto-content" class="page-columns page-rows-contents page-layout-article"> -->
-<div id="quarto-content" class="page-layout-article">
+<div id="quarto-content" class="page-columns page-rows-contents page-layout-article">
 
 <main class="content" id="quarto-document-content">
 
@@ -102,7 +100,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   
 
 
-</header>
+<p>Deep learning is a specialized subset of machine learning that uses multi-layered neural networks (often called deep neural networks) to learn complex patterns from data​. In this tutorial, we’ll introduce <strong>Flux.jl</strong>, a pure-Julia library for machine learning models (including deep neural networks)​, and walk through building, training, and evaluating a neural network on the classic MNIST dataset of handwritten digits.</p>
 
 
 <p>Deep learning is a specialized subset of machine learning that uses multi-layered neural networks (often called deep neural networks) to learn complex patterns from data​. In this tutorial, we’ll introduce <strong>Flux.jl</strong>, a pure-Julia library for machine learning models (including deep neural networks)​, and walk through building, training, and evaluating a neural network on the classic MNIST dataset of handwritten digits.</p>
@@ -115,8 +113,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <li><p>Advanced topics: checkpointing and mixed-precision training with an FP32 master copy</p></li>
 </ol>
 <p><strong>Standard ML workflow</strong>:</p>
-<ul>
-<li><p><strong>Data Collection &amp; Preparation</strong>: MNIST provides images of handwritten digits along with their true labels (0 through 9)</p></li>
+<li><p><strong>Training</strong>: Forward Pass (using a loss function), and adjust the model’s parameters (weights) to reduce this error (iterative gradient descent)</p></li>
+<li><p><strong>Evaluation</strong>: Test set Evaluation on model’s performance (e.g., accuracy in classification)</p></li>
 <li><p><strong>Model Building</strong>: Neural network (a chain of layers) that will take inputs (images) and produce outputs (predicted labels)</p></li>
 <li><p><strong>Training</strong>: Forward Pass (using a loss function), and adjust the model’s parameters (weights) to reduce this error (iterative gradient descent)</p></li>
 <li><p><strong>Evaluation</strong>: Test set Evaluation on model’s performance (e.g., accuracy in classification)</p></li>
@@ -124,15 +122,15 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="what-is-flux.jl" class="level3">
 <h3 class="anchored" data-anchor-id="what-is-flux.jl">What is Flux.jl</h3>
 <p><a href="https://fluxml.ai/Flux.jl/stable/">Flux.jl</a> is an open-source machine learning library written solely in Julia. It provides a flexible and maths-friendly framework for building neural networks (e.g.&nbsp;feed-forward networks, convolutional networks, recurrent networks, etc.) in just a few lines of code, very similar to PyTorch. It integrates smoothly with the Julia language and has noticeable features such as automatic differentiation (AD) and CUDA support.</p>
-<p>Some key characteristics of Flux.jl:</p>
-<ul>
+<li><p><strong>Gradients and Training</strong>: Flux handles backpropagation (gradient calculation) for you via Julia’s automatic differentiation (AD) system. You just define a loss function, and Flux can compute gradients and update parameters using optimizers (like SGD, Adam).</p></li>
+<li><p><strong>Integration with Julia Ecosystem</strong>: Rather than being a monolithic framework, Flux works with other Julia packages. For example, it uses MLDatasets.jl for easy data loading (which we’ll use for MNIST) and allows using any Julia array type (CPU or GPU arrays, etc.) seamlessly​</p></li>
 <li><p><strong>Easy Model Definition</strong>: You can define models like writing simple Julia functions. Flux provides layers like <code>Dense</code> (fully connected layer), <code>Conv</code> (convolutional layer), activation functions (like <code>relu</code>, <code>sigmoid</code>), and utilities to chain them together. (more example to come)</p></li>
 <li><p><strong>Gradients and Training</strong>: Flux handles backpropagation (gradient calculation) for you via Julia’s automatic differentiation (AD) system. You just define a loss function, and Flux can compute gradients and update parameters using optimizers (like SGD, Adam).</p></li>
 <li><p><strong>Integration with Julia Ecosystem</strong>: Rather than being a monolithic framework, Flux works with other Julia packages. For example, it uses MLDatasets.jl for easy data loading (which we’ll use for MNIST) and allows using any Julia array type (CPU or GPU arrays, etc.) seamlessly​</p></li>
 </ul>
 </section>
 <section id="example" class="level2">
-<h2 class="anchored" data-anchor-id="example">Example</h2>
+<p>We’ll use <strong>Flux</strong> for deep learning, <strong>CUDA</strong> for GPU support, and <strong>Plots</strong> for visualization. We’ll also use the <strong>MLDatasets</strong> which contains common datasets including MNIST</p>
 <section id="environment-set-up" class="level3">
 <h3 class="anchored" data-anchor-id="environment-set-up">Environment Set Up</h3>
 <p>We’ll use <strong>Flux</strong> for deep learning, <strong>CUDA</strong> for GPU support, and <strong>Plots</strong> for visualization. We’ll also use the <strong>MLDatasets</strong> which contains common datasets including MNIST</p>
@@ -158,7 +156,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <p><strong>Explanation</strong>: The MNIST dataset consists of grayscale images of handwritten digits 0 through 9, each image being 28x28 pixels​. The code above loads <code>train_x</code> and <code>train_y</code> as the training set images and labels, and similarly <code>test_x</code> and <code>test_y</code> for the test set. According to the dataset, there are 60,000 training examples and 10,000 test examples​, which matches the printed shapes:</p>
 <ul>
 <li><p><code>train_x</code> is a 28×28×60000 array (the third dimension indexes the images).</p></li>
-<li><p><code>train_y</code> is a vector of length 60000, containing the digit labels (0–9) for each training image.</p></li>
+<p><strong>Preprocessing step</strong>: in this case, <code>train_x</code> and <code>test_x</code> might be of type <code>N0f8</code> (normalized 8-bit fixed-point) or <code>UInt8</code> representing pixel intensities. We’ll convert them to <code>Float32</code> for Flux, and also normalize pixel values to the 0-1 range if they aren’t already. (Often, <code>MLDatasets</code> provides the images already as Float32 in [0,1].)</p>
 <li><p>The test set shapes are 28×28×10000 for images and 10000 for labels.</p></li>
 </ul>
 <p><strong>Preprocessing step</strong>: in this case, <code>train_x</code> and <code>test_x</code> might be of type <code>N0f8</code> (normalized 8-bit fixed-point) or <code>UInt8</code> representing pixel intensities. We’ll convert them to <code>Float32</code> for Flux, and also normalize pixel values to the 0-1 range if they aren’t already. (Often, <code>MLDatasets</code> provides the images already as Float32 in [0,1].)</p>
@@ -194,17 +192,17 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>test_x_gpu <span class="op">=</span> <span class="fu">device</span>(test_x);</span>
 <span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>test_y_gpu <span class="op">=</span> <span class="fu">device</span>(test_y);</span>
 <span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>train_y_onehot_gpu <span class="op">=</span> <span class="fu">device</span>(train_y_onehot);</span>
-<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>test_y_onehot_gpu <span class="op">=</span> <span class="fu">device</span>(test_y_onehot);</span></code><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></pre></div>
+<p><code>cu(x)</code> is a generic, higher-level conversion function that “adapts” its input to a GPU array. If <code>x</code> is already a <code>CuArray</code>, it simply returns it unchanged. And if <code>x</code> is a CPU array, it’s equivalent to calling <code>CuArray(x)</code></p>
 </div>
 <p>As a side note:</p>
 <p><code>cu(x)</code> is a generic, higher-level conversion function that “adapts” its input to a GPU array. If <code>x</code> is already a <code>CuArray</code>, it simply returns it unchanged. And if <code>x</code> is a CPU array, it’s equivalent to calling <code>CuArray(x)</code></p>
 <p><code>CuArray(x)</code> explicit construct GPU arrays which make it transparent for speed / memory demostration.</p>
 </section>
-<section id="building-a-neural-network-model-with-flux" class="level3">
+<p>For our MNIST classifier, we’ll build a simple feed-forward neural network (multi-layer perceptron) with one hidden layer:</p>
 <h3 class="anchored" data-anchor-id="building-a-neural-network-model-with-flux">Building a Neural Network Model with Flux</h3>
 <p>Flux makes it easy to define neural network models —similar in spirit to the <code>custom nn.Module</code> example in PyTorch - using the <code>Chain</code> function, which combines layers (and functions) sequentially. A neural network can be thought of as a chain of layers, where each layer transforms its input to some output; these outputs become inputs to the next layer​. In Flux, <code>Chain</code> takes a list of layer constructors (or functions) and creates a callable model.</p>
 <p>For our MNIST classifier, we’ll build a simple feed-forward neural network (multi-layer perceptron) with one hidden layer:</p>
-<ul>
+<li><p><strong>Output layer</strong>: a dense layer with 10 neurons (one for each digit class) producing the raw scores for each class. We’ll later apply a softmax or appropriate loss to these scores to get class probabilities.</p></li>
 <li><p><strong>Input layer</strong>: 28×28 pixels per image, which we will <strong>flatten</strong> into a 784-dimensional vector (this can be done with <code>Flux.flatten</code> as a layer in the chain)</p></li>
 <li><p><strong>Hidden layer</strong>: a fully connected dense layer with, say, 128 neurons and a ReLU activation. This layer will take the 784-dim input and produce 128 outputs.</p></li>
 <li><p><strong>Output layer</strong>: a dense layer with 10 neurons (one for each digit class) producing the raw scores for each class. We’ll later apply a softmax or appropriate loss to these scores to get class probabilities.</p></li>
@@ -217,14 +215,14 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    <span class="fu">Dense</span>(<span class="fl">28</span><span class="op">*</span><span class="fl">28</span>, <span class="fl">128</span>, relu), <span class="co"># hidden layer: 784 -&gt; 128, with ReLU activation</span></span>
 <span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>    <span class="fu">Dense</span>(<span class="fl">128</span>, <span class="fl">10</span>)           <span class="co"># output layer: 128 -&gt; 10 (raw scores for 10 digits)</span></span>
 <span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a></span>
+<p>We used <code>Chain</code> to stack three components: <code>flatten</code> (to convert 2D image to 1D vector), a <code>Dense</code> layer with 128 neurons and ReLU, and another <code>Dense</code> layer with 10 outputs. The <code>Dense(input_dim, output_dim, activation)</code> constructor creates a fully connected layer (it automatically initializes weights and biases). Here, the first Dense layer takes 784 inputs and gives 128 outputs with ReLU activation applied, and the second Dense layer takes 128 inputs and gives 10 outputs. We did not specify an activation for the output layer; in classification tasks, it’s common to apply a softmax at the end to interpret outputs as probabilities​, but we’ll handle that in the loss function for numerical stability instead of as a separate layer. (Alternatively, one could add <code>softmax</code> as the final layer in the Chain, but then one should use a corresponding loss that expects probabilities.)</p>
 <span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>model_gpu <span class="op">=</span> <span class="fu">device</span>(model)</span></code><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></pre></div>
 </div>
 <p>We used <code>Chain</code> to stack three components: <code>flatten</code> (to convert 2D image to 1D vector), a <code>Dense</code> layer with 128 neurons and ReLU, and another <code>Dense</code> layer with 10 outputs. The <code>Dense(input_dim, output_dim, activation)</code> constructor creates a fully connected layer (it automatically initializes weights and biases). Here, the first Dense layer takes 784 inputs and gives 128 outputs with ReLU activation applied, and the second Dense layer takes 128 inputs and gives 10 outputs. We did not specify an activation for the output layer; in classification tasks, it’s common to apply a softmax at the end to interpret outputs as probabilities​, but we’ll handle that in the loss function for numerical stability instead of as a separate layer. (Alternatively, one could add <code>softmax</code> as the final layer in the Chain, but then one should use a corresponding loss that expects probabilities.)</p>
 <p>Also, note that each layer like <code>Dense</code> is an ordinary struct, which encapsulates some arrays of parameters (and possibly other state, as for <code>BatchNorm</code>)</p>
 <pre><code>julia&gt; typeof(Dense(28*28, 128, relu))
 
-Dense{typeof(relu), Matrix{Float32}, Vector{Float32}}</code></pre>
+<p>At this point, <code>model</code> is a Flux model that we can call like a function. For example, <code>model(train_x[:,:,1:5])</code> would output predictions for the first 5 images (though they would be untrained, random predictions initially). We haven’t trained the model yet, so if we tried to predict, the outputs would be basically random relative to the true labels​. Training will adjust the weights to make these predictions meaningful.</p>
 <p>indicates that the layer uses the relu activation function, with a weight matrix of type Matrix{Float32} and a bias vector of type Vector{Float32}</p>
 <p>As discussed in <a href="https://stat244.berkeley.edu/spring-2025/notes/notes8.html">Notes 8 GPUs</a>, we could write custom CUDA kernels in Julia to accelerate operations in training loop. Given that most operations (matrix multiples, convolutions, etc.) are highly optimized using libraries like cuDNN already, one common target is the <strong>activation function</strong>. A simple demo in Appendix.</p>
 <p>At this point, <code>model</code> is a Flux model that we can call like a function. For example, <code>model(train_x[:,:,1:5])</code> would output predictions for the first 5 images (though they would be untrained, random predictions initially). We haven’t trained the model yet, so if we tried to predict, the outputs would be basically random relative to the true labels​. Training will adjust the weights to make these predictions meaningful.</p>
@@ -257,7 +255,7 @@ Dense{typeof(relu), Matrix{Float32}, Vector{Float32}}</code></pre>
 <span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a><span class="co"># 13.297140 seconds (2 allocations: 381.470 MiB)</span></span></code><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></pre></div>
 </div>
 </section>
-</section>
+<p>Flux leverages <a href="https://fluxml.ai/Zygote.jl/dev/">Zygote</a> for source-to-source automatic differentiation (AD), which means that the <code>gradient(f, x)</code> connects to Julia’s compiler to transform operations in <code>f</code> to produce code for computing <code>∂f/∂x</code>. Whether you work with implicit global parameters or pass them explicitly, <a href="https://fluxml.ai/Flux.jl/stable/guide/models/basics/">Flux</a> uses AD to compute gradients efficiently.</p>
 <section id="gradient" class="level3">
 <h3 class="anchored" data-anchor-id="gradient">Gradient</h3>
 <p>Flux leverages <a href="https://fluxml.ai/Zygote.jl/dev/">Zygote</a> for source-to-source automatic differentiation (AD), which means that the <code>gradient(f, x)</code> connects to Julia’s compiler to transform operations in <code>f</code> to produce code for computing <code>∂f/∂x</code>. Whether you work with implicit global parameters or pass them explicitly, <a href="https://fluxml.ai/Flux.jl/stable/guide/models/basics/">Flux</a> uses AD to compute gradients efficiently.</p>
@@ -300,8 +298,8 @@ Gradient with respect to parameters: [1.0, 5.0, 25.0]</code></pre>
 </div>
 <p><code>Gradient</code> is also used within <code>train!</code> to differentiate the model.</p>
 </section>
-</section>
-<section id="defining-the-loss-function-and-optimizer" class="level3">
+<p><strong>Loss Function</strong>: For a multi-class classification problem like MNIST, a common choice of loss function is <em>cross-entropy loss</em>. Cross-entropy measures the difference between two probability distributions: in our case, the model’s predicted distribution over classes vs.&nbsp;the true distribution (which for a correct label is a one-hot vector)​. We will use Flux’s built-in cross-entropy implementations. Specifically, we will use <code>Flux.Losses.logitcrossentropy</code>, which expects the model’s <strong>raw output scores (logits)</strong> and the true one-hot vector, and internally applies the softmax and cross-entropy in a numerically stable way. This is equivalent to applying a softmax to get probabilities and then using crossentropy, but <code>logitcrossentropy</code> is preferred to avoid potential numerical issues.</p>
+<p><strong>Optimizer</strong>: We need to choose an optimization algorithm to update the model’s weights based on the gradients of the loss. A good default for neural networks is <strong>Adam</strong> (Adaptive Moment Estimation), which often converges faster than basic stochastic gradient descent​. We’ll use Flux’s <strong>ADAM optimizer</strong> with a modest learning rate.</p>
 <h3 class="anchored" data-anchor-id="defining-the-loss-function-and-optimizer">Defining the Loss Function and Optimizer</h3>
 <p><strong>Loss Function</strong>: For a multi-class classification problem like MNIST, a common choice of loss function is <em>cross-entropy loss</em>. Cross-entropy measures the difference between two probability distributions: in our case, the model’s predicted distribution over classes vs.&nbsp;the true distribution (which for a correct label is a one-hot vector)​. We will use Flux’s built-in cross-entropy implementations. Specifically, we will use <code>Flux.Losses.logitcrossentropy</code>, which expects the model’s <strong>raw output scores (logits)</strong> and the true one-hot vector, and internally applies the softmax and cross-entropy in a numerically stable way. This is equivalent to applying a softmax to get probabilities and then using crossentropy, but <code>logitcrossentropy</code> is preferred to avoid potential numerical issues.</p>
 <p><strong>Optimizer</strong>: We need to choose an optimization algorithm to update the model’s weights based on the gradients of the loss. A good default for neural networks is <strong>Adam</strong> (Adaptive Moment Estimation), which often converges faster than basic stochastic gradient descent​. We’ll use Flux’s <strong>ADAM optimizer</strong> with a modest learning rate.</p>
@@ -315,7 +313,7 @@ Gradient with respect to parameters: [1.0, 5.0, 25.0]</code></pre>
 <span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>parameters <span class="op">=</span> Flux.<span class="fu">params</span>(model); <span class="co"># Trainable parameters</span></span></code><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></pre></div>
 </div>
-<p>A quick breakdown:</p>
+<li><p><code>opt = ADAM(0.001)</code> creates an Adam optimizer. (Accessed via <code>Flux.Optimise.ADAM</code> – note some Flux versions you might use <code>ADAM()</code> if properly imported. The exact namespace isn’t too important, as long as we have an <code>opt</code> object.)</p></li>
 <ul>
 <li><p><code>loss_function(x, y)</code> runs our <code>model</code> on input <code>x</code> and compares the output to true one-hot label <code>y</code> using logit cross-entropy. This will give a scalar loss value (or average loss over a batch).</p></li>
 <li><p><code>opt = ADAM(0.001)</code> creates an Adam optimizer. (Accessed via <code>Flux.Optimise.ADAM</code> – note some Flux versions you might use <code>ADAM()</code> if properly imported. The exact namespace isn’t too important, as long as we have an <code>opt</code> object.)</p></li>
@@ -328,8 +326,8 @@ Gradient with respect to parameters: [1.0, 5.0, 25.0]</code></pre>
 <p>Training a model in Flux typically involves iterating over the dataset multiple times (epochs) and updating the model parameters to gradually reduce the loss​. We have a few options for how to implement the training loop:</p>
 <ul>
 <li><p>Use <code>Flux.train!</code>, a convenience function that automates the loop over data points or batches</p></li>
-<li><p>Manually write a loop using <code>Flux.gradient</code> and update the parameters (As we will see in Model Checkpointing example).</p></li>
-<li><p>Use mini-batches for efficiency (especially for large datasets) via <code>Flux.Data.DataLoader</code> to batch and shuffle data​</p></li>
+<p>For simplicity, we’ll use <code>train!</code> along with a DataLoader for mini-batching. This way, we can train in batches (say 128 images at a time) rather than one image at a time or the entire dataset at once, compromising speed and stability.</p>
+<p>Let’s create a DataLoader for our training data and run a training loop for a certain number of epochs:</p>
 </ul>
 <p>For simplicity, we’ll use <code>train!</code> along with a DataLoader for mini-batching. This way, we can train in batches (say 128 images at a time) rather than one image at a time or the entire dataset at once, compromising speed and stability.</p>
 <p>Let’s create a DataLoader for our training data and run a training loop for a certain number of epochs:</p>
