@@ -81,6 +81,10 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
 .reading-page pre { padding: 44px 20px 20px !important; border: 1px solid var(--reading-border); border-radius: 8px; background: var(--reading-surface) !important; overflow-x: auto; max-width: 100%; }
 .reading-page pre code { color: var(--global-text-color) !important; background: transparent !important; padding: 0; white-space: pre; line-height: 1.6; }
 .reading-page pre, .reading-page pre * { text-shadow: none !important; }
+html[data-theme="dark"] .reading-page div.highlighter-rouge::before {
+  color: var(--global-text-color);
+  background-color: var(--global-border-color);
+}
 html[data-theme="dark"] .reading-page pre .token { color: #d8dfe9; background: transparent; }
 html[data-theme="dark"] .reading-page pre .token.comment { color: #a6b0bf; }
 html[data-theme="dark"] .reading-page pre .token.string { color: #aed6b1; }
