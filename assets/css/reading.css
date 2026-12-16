@@ -141,6 +141,35 @@ html[data-theme="dark"] .reading-page pre .token.keyword { color: #c1b4ed; }
 .writing-list .essay-meta { display: flex; flex-wrap: wrap; gap: .35em 1em; align-items: baseline; }
 .writing-topic { font-weight: 600; }
 .writing-date { margin-left: auto; }
+.writing-video {
+  display: grid; grid-template-columns: 1fr 224px; gap: 26px;
+  align-items: center; margin-top: 6px;
+}
+.writing-list .writing-video h2 { margin-top: 0; text-wrap: pretty; }
+.writing-video .video-cover {
+  position: relative; display: block; aspect-ratio: 16 / 9;
+  border-radius: 7px; overflow: hidden; background: #222;
+}
+.writing-video img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.writing-video .video-cover span {
+  position: absolute; bottom: 6px; right: 6px; background: #111e; color: white;
+  padding: 3px 6px; border-radius: 4px; font: 600 12px Helvetica, Arial, sans-serif;
+}
+.writing-video .video-cover::before {
+  content: ""; position: absolute; inset: 0; margin: auto; width: 39px; height: 39px;
+  background: #101315cb; border: 1px solid #ffffffb0; border-radius: 50%;
+}
+.writing-video .video-cover::after {
+  content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-36%, -50%);
+  border-left: 12px solid white; border-top: 8px solid transparent; border-bottom: 8px solid transparent;
+}
+.writing-video .video-cover:hover::before { background: #17677d; }
+@media (max-width: 650px) {
+  .writing-video { display: flex; flex-direction: column-reverse; gap: 15px; }
+  .writing-video .video-cover { width: 100%; }
+  .writing-list .writing-video h2 { font-size: 1.28rem; }
+  .writing-video p { font-size: 16px; }
+}
 .page__footer { color: var(--reading-muted); background: var(--reading-surface); border-color: var(--reading-border); }
 .page__footer a, .page__footer .fas, .page__footer .fab { color: inherit; }
 
