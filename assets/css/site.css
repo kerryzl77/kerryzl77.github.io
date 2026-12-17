@@ -1,0 +1,74 @@
+/* Personal Letter: the one source of color, type, navigation and footer for every page.
+   Page stylesheets read these variables; add or change a value here, never in a page. */
+/* Charter draws its non-breaking space twice as wide as a normal one, which pushes
+   citations away from their word. Borrow that single character from another font. */
+@font-face { font-family: "Letter Space"; src: local("Helvetica Neue"), local("Arial"); unicode-range: U+00A0; }
+:root {
+  color-scheme: light;
+  --paper: #fbf9f3;
+  --ink: #292921;
+  --muted: #696254;
+  --rule: #ddd7c9;
+  --accent: #99502d;
+  --accent-strong: #74391e;
+  --surface: #f2eee4;
+  --code: #8a3b1e;
+  --code-comment: #696254;
+  --code-string: #47682c;
+  --code-keyword: #74457f;
+  --code-function: #2b627c;
+  --code-number: #8a3b1e;
+  --font-title: Georgia, serif;
+  --font-text: "Letter Space", Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif;
+  --font-label: "Helvetica Neue", Arial, sans-serif;
+  --font-code: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --column: min(690px, 88%);
+}
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #1b1a17;
+  --ink: #e9e4d8;
+  --muted: #a59d8d;
+  --rule: #3b3832;
+  --accent: #e3a27a;
+  --accent-strong: #f2c3a5;
+  --surface: #25231f;
+  --code: #eab28e;
+  --code-comment: #a59d8d;
+  --code-string: #b3ca93;
+  --code-keyword: #cfb0db;
+  --code-function: #93c5da;
+  --code-number: #eab28e;
+}
+
+.site-nav {
+  display: flex; align-items: center; justify-content: flex-end; gap: 26px;
+  margin: 0 0 40px; font: 500 15px/1.4 var(--font-label);
+}
+.site-nav a { color: var(--accent); font-weight: 500; text-decoration: none; }
+.site-nav a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.site-nav [aria-current], .site-nav .site-nav__name { color: var(--ink); }
+.site-nav__name { margin-right: auto; }
+/* 44px tap target that takes no extra room in the line. */
+.site-nav button {
+  display: grid; place-items: center; width: 44px; height: 44px; margin: -12px -14px -12px -14px;
+  padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink); cursor: pointer;
+}
+.site-nav button:hover { color: var(--accent); }
+.site-nav button svg { width: 16px; height: 16px; }
+.site-nav a:focus-visible, .site-nav button:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+body > .site-nav { width: var(--column); margin: clamp(32px, 6vh, 64px) auto 40px; }
+
+.site-footer { color: var(--muted); font: 13px/1.6 var(--font-label); }
+.site-footer a { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.site-footer > a, .site-footer .page__footer-follow { font-size: 14px; }
+.site-footer .page__footer-follow { float: right; }
+.site-footer .social-icons { display: flex; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.site-footer .social-icons strong { font-weight: normal; }
+.site-footer .social-icons i { display: none; }
+.site-footer .page__footer-copyright { clear: both; margin-top: 10px; }
+
+@media (max-width: 620px) {
+  .site-nav, body > .site-nav { margin-bottom: 30px; }
+  body > .site-nav { margin-top: 30px; }
+}
