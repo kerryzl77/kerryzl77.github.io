@@ -11,7 +11,7 @@ redirect_from:
 <div class="writing-list">
 <article>
   <p class="essay-meta">
-    <span class="writing-topic">Agent Systems</span>
+    <span class="writing-topic">Computer Use</span>
     <time class="writing-date" datetime="2026-12-16">December 16, 2026</time>
   </p>
   {% assign skydive_url = 'https://www.youtube.com/watch?v=WdxnBQWBCbM' %}
@@ -27,10 +27,10 @@ redirect_from:
   </div>
 </article>
 {% for post in site.posts %}{% if post.url == '/multi-agent-routing/' %}
-<article><p class="essay-meta"><span class="writing-topic">Agent Systems</span><span class="writing-date">{{ post.modified | date: "%B %-d, %Y" }}</span></p><h2><a href="{{ post.url | relative_url }}">{{ post.title }}</a></h2><p>{{ post.excerpt | strip_html }}</p></article>
+<article><p class="essay-meta"><span class="writing-topic">Orchestration</span><span class="writing-date">{{ post.modified | date: "%B %-d, %Y" }}</span></p><h2><a href="{{ post.url | relative_url }}">{{ post.title }}</a></h2><p>{{ post.excerpt | strip_html }}</p></article>
 {% endif %}{% endfor %}
 <article><p class="essay-meta"><span class="writing-topic">Agent Systems</span><span class="writing-date">January 2, 2026</span></p><h2><a href="{{ '/agent-loop/' | relative_url }}">The Agent Loop Explained: How Modern LLM Apps Orchestrate Tools</a></h2><p>A first-principles guide to tools, state, MCP, routing, delegation, tracing, and sandboxed coding agents.</p></article>
-<article><p class="essay-meta"><span class="writing-topic">Deep Learning</span><span class="writing-date">March 3, 2025</span></p><h2><a href="{{ '/deeplearning-julia/' | relative_url }}">Deep Learning with Julia</a></h2><p>Training neural networks with Flux, from MNIST basics to GPU acceleration and mixed precision.</p></article>
+<article><p class="essay-meta"><span class="writing-topic">Model Training</span><span class="writing-date">March 3, 2025</span></p><h2><a href="{{ '/deeplearning-julia/' | relative_url }}">Deep Learning with Julia</a></h2><p>Training neural networks with Flux, from MNIST basics to GPU acceleration and mixed precision.</p></article>
 {% for post in site.posts %}{% unless post.hidden or post.url == '/multi-agent-routing/' %}
 {% assign topic = 'Writing' %}
 {% assign summary = post.excerpt | strip_html %}
