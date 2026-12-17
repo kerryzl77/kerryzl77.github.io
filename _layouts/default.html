@@ -9,17 +9,18 @@ layout: compress
   <head>
     {% include head.html %}
     {% include head/custom.html %}
+    {% include head/theme.html %}
   </head>
 
   <body class="{{ page.classes }}{% if page.writing %} reading-page{% endif %}">
 
     {% include browser-upgrade.html %}
-    {% include masthead.html %}
+    {% include site-nav.html %}
 
     {{ content }}
 
     <div class="page__footer">
-      <footer>
+      <footer class="site-footer">
         {% include footer/custom.html %}
         {% include footer.html %}
       </footer>
@@ -27,7 +28,6 @@ layout: compress
 
     {% include scripts.html %}
     <link rel="stylesheet" href="{{ '/assets/css/reading.css' | relative_url }}">
-    <script src="{{ '/assets/js/theme-keyboard.js' | relative_url }}" defer></script>
     {% if page.writing %}<script src="{{ '/assets/js/reading.js' | relative_url }}" defer></script>{% endif %}
 
     {% if page.places_map %}
