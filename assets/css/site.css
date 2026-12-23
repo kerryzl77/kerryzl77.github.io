@@ -243,3 +243,5 @@ header{align-items:center}
 .end .also a{padding:10px 0}
 @media(min-width:1280px){.end{grid-column:1;grid-row:3}}
 @media print{.end{display:none}}
+/* Reference numbers are easier to tap on phones */
+@media(max-width:760px){.prose .cite,.prose a[href^="#ref-"]{padding:12px 3px;margin:0 -3px}.prose .cite+.cite,.prose a[href^="#ref-"]+a[href^="#ref-"]{margin-left:0}.back a{display:inline-block;min-width:28px;text-align:center;padding:8px 4px}.back a+a{margin-left:4px}}
