@@ -1,0 +1,824 @@
+---
+layout: essay
+permalink: /deeplearning-julia/
+title: "Deep Learning with Julia"
+excerpt: "Training neural networks with Flux, from MNIST basics to GPU acceleration and mixed precision."
+date: 2025-03-03
+last_modified_at: 2026-12-22
+minutes: 28
+share_image: share-julia.png
+---
+{% raw %}<h2 id="introduction">Introduction</h2>
+ <p>Deep learning is a specialized subset of machine learning that uses multi-layered neural networks (often called deep neural networks) to learn complex patterns from data. In this tutorial, we’ll introduce <strong>Flux.jl</strong>, a pure-Julia library for machine learning models (including deep neural networks), and walk through building, training, and evaluating a neural network on the classic MNIST dataset of handwritten digits.</p>
+ <p><strong>This tutorial covers</strong>:</p>
+ <ol><li>Environment setup and data preprocessing</li>
+<li>Building a simple neural network model</li>
+<li>Training the model with mini-batching</li>
+<li>Evaluating the model and plotting results</li>
+<li>Advanced topics: checkpointing and mixed-precision training with an FP32 master copy</li>
+</ol>
+ <p><strong>Standard ML workflow</strong>:</p>
+ <ul><li><strong>Data Collection &amp; Preparation</strong>: MNIST provides images of handwritten digits along with their true labels (0 through 9)</li>
+<li><strong>Model Building</strong>: Neural network (a chain of layers) that will take inputs (images) and produce outputs (predicted labels)</li>
+<li><strong>Training</strong>: Forward Pass (using a loss function), and adjust the model’s parameters (weights) to reduce this error (iterative gradient descent)</li>
+<li><strong>Evaluation</strong>: Test set Evaluation on model’s performance (e.g., accuracy in classification)</li>
+</ul>
+  <h3 id="what-is-flux.jl">What is Flux.jl</h3>
+ <p><a href="https://fluxml.ai/Flux.jl/stable/">Flux.jl</a> is an open-source machine learning library written solely in Julia. It provides a flexible and maths-friendly framework for building neural networks (e.g. feed-forward networks, convolutional networks, recurrent networks, etc.) in just a few lines of code, very similar to PyTorch. It integrates smoothly with the Julia language and has noticeable features such as automatic differentiation (AD) and CUDA support.</p>
+ <p>Some key characteristics of Flux.jl:</p>
+ <ul><li><strong>Easy Model Definition</strong>: You can define models like writing simple Julia functions. Flux provides layers like <code>Dense</code> (fully connected layer), <code>Conv</code> (convolutional layer), activation functions (like <code>relu</code>, <code>sigmoid</code>), and utilities to chain them together. (more example to come)</li>
+<li><strong>Gradients and Training</strong>: Flux handles backpropagation (gradient calculation) for you via Julia’s automatic differentiation (AD) system. You just define a loss function, and Flux can compute gradients and update parameters using optimizers (like SGD, Adam).</li>
+<li><strong>Integration with Julia Ecosystem</strong>: Rather than being a monolithic framework, Flux works with other Julia packages. For example, it uses MLDatasets.jl for easy data loading (which we’ll use for MNIST) and allows using any Julia array type (CPU or GPU arrays, etc.) seamlessly</li>
+</ul>
+   <h2 id="example">Example</h2>
+  <h3 id="environment-set-up">Environment Set Up</h3>
+ <p>We’ll use <strong>Flux</strong> for deep learning, <strong>CUDA</strong> for GPU support, and <strong>Plots</strong> for visualization. We’ll also use the <strong>MLDatasets</strong> which contains common datasets including MNIST</p>
+  <div id="cb1" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span><i># using Pkg</i>
+</span><span><i># Pkg.add("Flux")</i>
+</span><span><i># Pkg.add("MLDatasets")</i>
+</span></code></pre></div>
+   <div id="cb2" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>using Flux
+</span><span>using MLDatasets
+</span><span>
+</span><span><i># MNIST dataset</i>
+</span><span>train_x, train_y = MLDatasets.MNIST.traindata();
+</span><span>test_x,  test_y  = MLDatasets.MNIST.testdata();
+</span><span>
+</span><span>println(size(train_x))   <i># Expect (28, 28, 60000) - 60k images of 28x28 pixels</i>
+</span><span>println(size(train_y))   <i># Expect (60000,) - 60k labels corresponding to the images</i>
+</span><span>println(size(test_x))    <i># Expect (28, 28, 10000) - 10k test images</i>
+</span><span>println(size(test_y))    <i># Expect (10000,) - 10k test labels</i>
+</span></code></pre></div>
+  <figure class="fig"><img src="/images/Minist.png" width="655" height="325" loading="lazy" alt="Twenty handwritten examples of each digit from 0 to 9, white on black, one digit per row."></figure>
+ <p><strong>Explanation</strong>: The MNIST dataset consists of grayscale images of handwritten digits 0 through 9, each image being 28x28 pixels. The code above loads <code>train_x</code> and <code>train_y</code> as the training set images and labels, and similarly <code>test_x</code> and <code>test_y</code> for the test set. According to the dataset, there are 60,000 training examples and 10,000 test examples, which matches the printed shapes:</p>
+ <ul><li><code>train_x</code> is a 28×28×60000 array (the third dimension indexes the images).</li>
+<li><code>train_y</code> is a vector of length 60000, containing the digit labels (0–9) for each training image.</li>
+<li>The test set shapes are 28×28×10000 for images and 10000 for labels.</li>
+</ul>
+ <p><strong>Preprocessing step</strong>: in this case, <code>train_x</code> and <code>test_x</code> might be of type <code>N0f8</code> (normalized 8-bit fixed-point) or <code>UInt8</code> representing pixel intensities. We’ll convert them to <code>Float32</code> for Flux, and also normalize pixel values to the 0-1 range if they aren’t already. (Often, <code>MLDatasets</code> provides the images already as Float32 in [0,1].)</p>
+ <p><strong>One-Hot Encoding</strong>: Tune labels for multi-class classification. It means representing each label as a vector of length 10 (for digits 0-9) that has a 1 in the position corresponding to the digit and 0 in all other positions. For example, label <code>3</code> becomes <code>[0,0,0,1,0,0,0,0,0,0]</code>. Flux provides a convenient <code>onehotbatch</code> function to do this conversion for a batch of labels.</p>
+  <div id="cb3" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>train_x = Float32.(train_x);
+</span><span>test_x  = Float32.(test_x);
+</span><span>
+</span><span><i># One-hot encode</i>
+</span><span>train_y_onehot = Flux.onehotbatch(train_y, 0:9);  <i># 10×60000 matrix of one-hot columns</i>
+</span><span>test_y_onehot  = Flux.onehotbatch(test_y, 0:9);   <i># 10×10000 one-hot encoded labels for test</i>
+</span><span>
+</span><span>println(train_y[1], " -&gt; ", vec(train_y_onehot[:,1]))
+</span></code></pre></div>
+  <figure class="fig strip" tabindex="0" role="group" aria-label="Terminal output, scrolls sideways"><a href="/images/OneHot.png"><img src="/images/OneHot.png" width="1510" height="68" alt="Terminal output: the first label, 5, and its one-hot vector" loading="lazy"></a></figure>
+ <p><strong>Explanation</strong>: We used <code>Float32.(train_x)</code> to broadcast conversion of each element to <code>Float32</code>.</p>
+ <p>If the original pixel values were 0-255, converting to <code>Float32</code> will yield 0.0-255.0; if they were <code>N0f8</code> (0.0-1.0 in an 8-bit format), the conversion yields 0.0-1.0 floats. In either case, a neural network can work with these scaled inputs (though if it were 0-255, we might explicitly divide by 255 to scale to [0,1]). This may be an issue when coming into lower precision such as <code>Float16</code> as we will discuss later.</p>
+ <p>One-hot encoding is done via <code>Flux.onehotbatch(labels, 0:9)</code>, which produces a 10-row matrix where each column is a one-hot representation of the corresponding label</p>
+ <p><strong>Move to GPU</strong></p>
+  <div id="cb4" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>using CUDA
+</span><span>if CUDA.has_cuda()
+</span><span style="--n:4"><b>    </b>println("CUDA is available! Using GPU for computations.")
+</span><span style="--n:4"><b>    </b>device(x) = cu(x)  <i># GPU</i>
+</span><span>else
+</span><span style="--n:4"><b>    </b>println("CUDA not available. Using CPU.")
+</span><span style="--n:4"><b>    </b>device(x) = x      <i># CPU</i>
+</span><span>end
+</span></code></pre></div>
+   <div id="cb5" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>train_x_gpu = device(train_x);
+</span><span>train_y_gpu = device(train_y);
+</span><span>test_x_gpu = device(test_x);
+</span><span>test_y_gpu = device(test_y);
+</span><span>train_y_onehot_gpu = device(train_y_onehot);
+</span><span>test_y_onehot_gpu = device(test_y_onehot);
+</span></code></pre></div>
+  <p>As a side note:</p>
+ <p><code>cu(x)</code> is a generic, higher-level conversion function that “adapts” its input to a GPU array. If <code>x</code> is already a <code>CuArray</code>, it simply returns it unchanged. And if <code>x</code> is a CPU array, it’s equivalent to calling <code>CuArray(x)</code></p>
+ <p><code>CuArray(x)</code> explicit construct GPU arrays which make it transparent for speed / memory demonstration.</p>
+   <h3 id="building-a-neural-network-model-with-flux">Building a Neural Network Model with Flux</h3>
+ <p>Flux makes it easy to define neural network models —similar in spirit to the <code>custom nn.Module</code> example in PyTorch - using the <code>Chain</code> function, which combines layers (and functions) sequentially. A neural network can be thought of as a chain of layers, where each layer transforms its input to some output; these outputs become inputs to the next layer. In Flux, <code>Chain</code> takes a list of layer constructors (or functions) and creates a callable model.</p>
+ <p>For our MNIST classifier, we’ll build a simple feed-forward neural network (multi-layer perceptron) with one hidden layer:</p>
+ <ul><li><strong>Input layer</strong>: 28×28 pixels per image, which we will <strong>flatten</strong> into a 784-dimensional vector (this can be done with <code>Flux.flatten</code> as a layer in the chain)</li>
+<li><strong>Hidden layer</strong>: a fully connected dense layer with, say, 128 neurons and a ReLU activation. This layer will take the 784-dim input and produce 128 outputs.</li>
+<li><strong>Output layer</strong>: a dense layer with 10 neurons (one for each digit class) producing the raw scores for each class. We’ll later apply a softmax or appropriate loss to these scores to get class probabilities.</li>
+</ul>
+  <div id="cb6" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>using Flux: Dense, Chain, relu, flatten
+</span><span>
+</span><span>model = Chain(
+</span><span style="--n:4"><b>    </b>flatten,                 <i># flatten 28x28 input images into 784-element vectors</i>
+</span><span style="--n:4"><b>    </b>Dense(28*28, 128, relu), <i># hidden layer: 784 -&gt; 128, with ReLU activation</i>
+</span><span style="--n:4"><b>    </b>Dense(128, 10)           <i># output layer: 128 -&gt; 10 (raw scores for 10 digits)</i>
+</span><span>)
+</span><span>
+</span><span>model_gpu = device(model)
+</span></code></pre></div>
+  <p>We used <code>Chain</code> to stack three components: <code>flatten</code> (to convert 2D image to 1D vector), a <code>Dense</code> layer with 128 neurons and ReLU, and another <code>Dense</code> layer with 10 outputs. The <code>Dense(input_dim, output_dim, activation)</code> constructor creates a fully connected layer (it automatically initializes weights and biases). Here, the first Dense layer takes 784 inputs and gives 128 outputs with ReLU activation applied, and the second Dense layer takes 128 inputs and gives 10 outputs. We did not specify an activation for the output layer; in classification tasks, it’s common to apply a softmax at the end to interpret outputs as probabilities, but we’ll handle that in the loss function for numerical stability instead of as a separate layer. (Alternatively, one could add <code>softmax</code> as the final layer in the Chain, but then one should use a corresponding loss that expects probabilities.)</p>
+ <p>Also, note that each layer like <code>Dense</code> is an ordinary struct, which encapsulates some arrays of parameters (and possibly other state, as for <code>BatchNorm</code>)</p>
+ <div class="code out"><div class="bar"><span>Output</span></div><pre><code><span>julia&gt; typeof(Dense(28*28, 128, relu))
+</span><span>
+</span><span>Dense{typeof(relu), Matrix{Float32}, Vector{Float32}}
+</span></code></pre></div>
+ <p>indicates that the layer uses the relu activation function, with a weight matrix of type Matrix{Float32} and a bias vector of type Vector{Float32}</p>
+ <p>As discussed in <a href="https://stat244.berkeley.edu/spring-2025/notes/notes8.html">Notes 8 GPUs</a>, we could write custom CUDA kernels in Julia to accelerate operations in training loop. Given that most operations (matrix multiples, convolutions, etc.) are highly optimized using libraries like cuDNN already, one common target is the <strong>activation function</strong>. A simple demo in Appendix.</p>
+ <p>At this point, <code>model</code> is a Flux model that we can call like a function. For example, <code>model(train_x[:,:,1:5])</code> would output predictions for the first 5 images (though they would be untrained, random predictions initially). We haven’t trained the model yet, so if we tried to predict, the outputs would be basically random relative to the true labels. Training will adjust the weights to make these predictions meaningful.</p>
+  <h4 id="gpu-cpu-tensor">GPU &amp; CPU Tensor</h4>
+  <div id="cb8" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>@time cpu_predictions = model(test_x);
+</span><span><i># 2.668480 seconds (2.98 M allocations: 211.474 MiB, 79.97% compilation time)</i>
+</span><span><i># 0.610637 seconds (10 allocations: 10.529 MiB)</i>
+</span></code></pre></div>
+   <div id="cb9" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>@time gpu_predictions = model_gpu(test_x_gpu);
+</span><span><i># 3.151836 seconds (2.50 M allocations: 166.681 MiB, 2.00% gc time, 89.35% compilation time)</i>
+</span><span><i># 0.000341 seconds (298 allocations: 6.703 KiB)</i>
+</span></code></pre></div>
+    <h4 id="performance-boost-with-lower-precision">Performance Boost with Lower Precision</h4>
+  <div id="cb10" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span><i># Matrix multiplication with Float64</i>
+</span><span>A64 = rand(10000, 10000);
+</span><span>B64 = rand(10000, 10000);
+</span><span>@time C64 = A64 * B64;
+</span><span><i># 25.654823 seconds (2 allocations: 762.939 MiB, 0.27% gc time)</i>
+</span><span>
+</span><span><i># Matrix multiplication with Float32</i>
+</span><span>A32 = rand(Float32, 10000, 10000);
+</span><span>B32 = rand(Float32, 10000, 10000);
+</span><span>@time C32 = A32 * B32;
+</span><span><i># 13.297140 seconds (2 allocations: 381.470 MiB)</i>
+</span></code></pre></div>
+     <h3 id="gradient">Gradient</h3>
+ <p>Flux leverages <a href="https://fluxml.ai/Zygote.jl/dev/">Zygote</a> for source-to-source automatic differentiation (AD), which means that the <code>gradient(f, x)</code> connects to Julia’s compiler to transform operations in <code>f</code> to produce code for computing <code>∂f/∂x</code>. Whether you work with implicit global parameters or pass them explicitly, <a href="https://fluxml.ai/Flux.jl/stable/guide/models/basics/">Flux</a> uses AD to compute gradients efficiently.</p>
+  <h4 id="example-1-implicit-parameters-with-global-variables">Example 1: Implicit Parameters with Global Variables</h4>
+ <p>Defines a polynomial using a closure over the global vector <code>θ</code>. When we call <code>gradient(poly, 5.0)</code>, Flux computes the derivative of <code>poly</code> at 5.</p>
+  <div id="cb11" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>using Flux
+</span><span>
+</span><span>θ = [10.0, 1.0, 0.1]; <i># Global parameters for a quadratic polynomial</i>
+</span><span>
+</span><span>poly(x) = θ[1] + θ[2]*x + θ[3]*x^2;
+</span><span>
+</span><span><i># Gradient of poly with respect to input x at x = 5</i>
+</span><span>grad_input = gradient(poly, 5.0); <i># d(poly)/dx.</i>
+</span><span>println("Gradient with respect to input: ", grad_input[1])
+</span><span><i># d/dx (10 + x + 0.1*x^2) = 1 + 0.2*x, and at x=5, 1+1=2)</i>
+</span></code></pre></div>
+  <div class="code out"><div class="bar"><span>Output</span></div><pre><code><span>Gradient with respect to input: 2.0
+</span></code></pre></div>
+     <h4 id="example-2-explicit-parameter-passing">Example 2: Explicit Parameter Passing</h4>
+ <p>Defines <code>poly2</code> where parameters are explicitly passed. This allows Flux to return a tuple with gradients with respect to both the input and the parameters.</p>
+  <div id="cb13" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span><i># Alternative version that takes parameters explicitly.</i>
+</span><span>poly2(x, θ2) = evalpoly(x, θ2); <i># built-in, from Base.Math</i>
+</span><span>
+</span><span><i># Gradients with respect to both input and parameters.</i>
+</span><span>grad_input_param = gradient(poly2, 5.0, θ);
+</span><span>println("Gradient with respect to x: ", grad_input_param[1])
+</span><span>println("Gradient with respect to parameters: ", grad_input_param[2])
+</span><span><i># Grad_input_param[2] is a vector of derivatives [∂poly2/∂θ[1], ∂poly2/∂θ[2], ∂poly2/∂θ[3]]</i>
+</span></code></pre></div>
+  <div class="code out"><div class="bar"><span>Output</span></div><pre><code><span>Gradient with respect to input: 2.0
+</span><span>Gradient with respect to x: 2.0
+</span><span>Gradient with respect to parameters: [1.0, 5.0, 25.0]
+</span></code></pre></div>
+   <p><code>Gradient</code> is also used within <code>train!</code> to differentiate the model.</p>
+    <h3 id="defining-the-loss-function-and-optimizer">Defining the Loss Function and Optimizer</h3>
+ <p><strong>Loss Function</strong>: For a multi-class classification problem like MNIST, a common choice of loss function is <em>cross-entropy loss</em>. Cross-entropy measures the difference between two probability distributions: in our case, the model’s predicted distribution over classes vs. the true distribution (which for a correct label is a one-hot vector). We will use Flux’s built-in cross-entropy implementations. Specifically, we will use <code>Flux.Losses.logitcrossentropy</code>, which expects the model’s <strong>raw output scores (logits)</strong> and the true one-hot vector, and internally applies the softmax and cross-entropy in a numerically stable way. This is equivalent to applying a softmax to get probabilities and then using crossentropy, but <code>logitcrossentropy</code> is preferred to avoid potential numerical issues.</p>
+ <p><strong>Optimizer</strong>: We need to choose an optimization algorithm to update the model’s weights based on the gradients of the loss. A good default for neural networks is <strong>Adam</strong> (Adaptive Moment Estimation), which often converges faster than basic stochastic gradient descent. We’ll use Flux’s <strong>ADAM optimizer</strong> with a modest learning rate.</p>
+ <p>We also need to gather the model parameters into a container that the optimizer will update. Flux provides <code>params(model)</code> for that.</p>
+  <div id="cb15" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>using Flux: onecold
+</span><span>
+</span><span>loss_function(x, y) = Flux.Losses.logitcrossentropy(model(x), y);
+</span><span>
+</span><span>opt = Flux.Optimise.ADAM(0.001);  <i># Adam optimizer with learning rate 0.001</i>
+</span><span>
+</span><span>parameters = Flux.params(model); <i># Trainable parameters</i>
+</span></code></pre></div>
+  <p>A quick breakdown:</p>
+ <ul><li><code>loss_function(x, y)</code> runs our <code>model</code> on input <code>x</code> and compares the output to true one-hot label <code>y</code> using logit cross-entropy. This will give a scalar loss value (or average loss over a batch).</li>
+<li><code>opt = ADAM(0.001)</code> creates an Adam optimizer. (Accessed via <code>Flux.Optimise.ADAM</code> – note some Flux versions you might use <code>ADAM()</code> if properly imported. The exact namespace isn’t too important, as long as we have an <code>opt</code> object.)</li>
+<li><code>parameters = Flux.params(model)</code> collects all the weight and bias arrays from our model layers. Flux will use this to know what values to update during training.</li>
+</ul>
+ <p>Now we have all components ready for training: the model (<code>model</code>), the objective (<code>loss_function</code>), the data (<code>train_x</code> and <code>train_y_onehot</code>), and the optimizer (<code>opt</code>). We can proceed to train the model.</p>
+   <h3 id="training-the-model">Training the Model</h3>
+ <p>Training a model in Flux typically involves iterating over the dataset multiple times (epochs) and updating the model parameters to gradually reduce the loss. We have a few options for how to implement the training loop:</p>
+ <ul><li>Use <code>Flux.train!</code>, a convenience function that automates the loop over data points or batches</li>
+<li>Manually write a loop using <code>Flux.gradient</code> and update the parameters (As we will see in Model Checkpointing example).</li>
+<li>Use mini-batches for efficiency (especially for large datasets) via <code>Flux.Data.DataLoader</code> to batch and shuffle data</li>
+</ul>
+ <p>For simplicity, we’ll use <code>train!</code> along with a DataLoader for mini-batching. This way, we can train in batches (say 128 images at a time) rather than one image at a time or the entire dataset at once, compromising speed and stability.</p>
+ <p>Let’s create a DataLoader for our training data and run a training loop for a certain number of epochs:</p>
+  <div id="cb16" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>using Flux.Data: DataLoader
+</span><span>using Plots
+</span><span>
+</span><span><i># Data loader for mini-batch iteration</i>
+</span><span>batch_size = 128
+</span><span>train_loader = DataLoader((train_x, train_y_onehot), batchsize=batch_size, shuffle=true)
+</span><span>
+</span><span>train_losses = Float32[]
+</span><span>
+</span><span>epochs = 5
+</span><span>for epoch in 1:epochs
+</span><span style="--n:4"><b>    </b>for (x_batch, y_batch) in train_loader
+</span><span style="--n:8"><b>        </b>Flux.train!(loss_function, parameters, [(x_batch, y_batch)], opt)
+</span><span style="--n:4"><b>    </b>end
+</span><span style="--n:4"><b>    </b>train_loss = loss_function(train_x[:, :, 1:1000], train_y_onehot[:, 1:1000])  <i># loss on a subset</i>
+</span><span style="--n:4"><b>    </b>push!(train_losses, train_loss)
+</span><span style="--n:4"><b>    </b>println("Epoch $epoch complete. Sample training loss = $(train_loss).")
+</span><span>end
+</span><span>
+</span><span>p1 = plot(train_losses,
+</span><span style="--n:10"><b>          </b>title="Training Loss",
+</span><span style="--n:10"><b>          </b>label="Loss",
+</span><span style="--n:10"><b>          </b>xlabel="Epoch",
+</span><span style="--n:10"><b>          </b>ylabel="Loss",
+</span><span style="--n:10"><b>          </b>linewidth=2,
+</span><span style="--n:10"><b>          </b>marker=:circle)
+</span><span>savefig(p1, "loss_plot.png")
+</span></code></pre></div>
+  <figure class="fig"><img class="plot" src="/images/loss_plot.png" loading="lazy" width="600" height="400" alt="Training loss by epoch. It falls from about 0.095 at epoch 1 to about 0.041 at epoch 5, rises slightly at epoch 6, then falls to about 0.019 at epoch 10."></figure>
+ <p><strong>Explanation</strong>: We constructed <code>train_loader</code> by passing a tuple <code>(train_x, train_y_onehot)</code> to <code>DataLoader</code>, with a batch size of 128 and <code>shuffle=true</code> to randomize order each epoch. In the training loop, for each epoch we loop over <code>train_loader</code>, which yields batches <code>(x_batch, y_batch)</code> of size 128. We then call <code>Flux.train!(loss_function, parameters, [(x_batch, y_batch)], opt)</code> to perform parameter updates for that batch. The <code>train!</code> function will compute the gradient of <code>loss_function(x_batch, y_batch)</code> with respect to <code>parameters</code> and update them using the Adam optimizer.</p>
+ <p>We print sample training loss on a subset of data after each epoch. As the epochs progress, we observe the loss decreasing, indicating that the model is learning.</p>
+ <p><strong>Note</strong>: With 5 epochs and a batch size of 128 on 60k examples, that’s about 5 * (60000/128) ≈ 5 * 469 batches, which is quite manageable on CPU for a small network and even faster with GPU (CuArrays).</p>
+ <p><strong>Note</strong>: Training process above is its <strong>in-place</strong> modification of the model parameters, as demonstrated by the successive execution of two training phases: an initial run with 5 epochs followed by a subsequent run with 10 epochs. Flux performs parameter updates directly on the existing parameters object, accessed via <code>Flux.params(model)</code>.</p>
+   <h3 id="evaluating-the-model">Evaluating the Model</h3>
+ <p>After training, we should assess how well the model generalizes to unseen data — in this case, the 10,000 images in our test set (which were not used for training). We’ll use the trained model to predict labels for the test images and then compute the accuracy: the fraction of images for which the predicted label matches the true label. Few ways to get predictions:</p>
+ <ul><li>We could get the raw scores from the model and take the index of the highest score (since the highest logit corresponds to the most likely class).</li>
+<li>Since we one-hot encoded the test labels, we can also compare one-hot predictions to the true one-hot vectors.</li>
+</ul>
+ <p>Flux provides a utility <code>onecold</code> which is the inverse of one-hot encoding — it can take the model’s probability output (or logits) and return the predicted class labels</p>
+  <div id="cb17" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>y_pred_logits = model(test_x);                       <i># outputs (logits) for each test image</i>
+</span><span>predicted_labels = onecold(y_pred_logits, 0:9);      <i># digit (0-9)</i>
+</span><span>
+</span><span>true_labels = test_y;
+</span><span>
+</span><span>accuracy = sum(predicted_labels .== true_labels) / length(true_labels);
+</span><span>println("Test Accuracy: ", accuracy)
+</span></code></pre></div>
+  <p>Here, <code>model(test_x)</code> produces a 10×10000 matrix of raw scores (each column corresponds to one test image). The <code>onecold(..., 0:9)</code> function finds the index of the largest score in each column and maps it to the corresponding label in <code>0:9</code>. This gives a vector of 10000 predicted digit labels. We then compare this to the true labels and compute the proportion that are equal. The result is the accuracy (a number between 0 and 1, where 1.0 would mean 100% correct).</p>
+    <h2 id="model-checkpointing-saving-and-loading">Model Checkpointing (Saving and Loading)</h2>
+ <p>Long training runs should save model checkpoints periodically (e.g., every few epochs) to guard against crashes and to enable later analysis or fine-tuning. Rather than saving the entire model (which can lead to compatibility issues over time), a recommended approach is to save only the model’s parameters. In our example, we use the <a href="https://github.com/JuliaIO/BSON.jl">BSON</a> format to store a CPU copy of the model’s parameters along with the current epoch. This is achieved by converting the model parameters to CPU-friendly Float32 arrays using <code>cpu.(Flux.params(model))</code>.</p>
+ <p>Later, to resume training or fine-tune the model, we reload the checkpoint using BSON, move the parameters back to the GPU (if available) with <code>cu.(model_params)</code>, and then update the model with <code>Flux.loadparams!(model, model_params)</code>.</p>
+  <div id="cb18" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>using MLDatasets
+</span><span>using CUDA
+</span><span>using Flux
+</span><span>using Flux.Data: DataLoader
+</span><span>using Flux.Losses: logitcrossentropy
+</span><span>using Flux.Optimise: ADAM
+</span><span>using BSON
+</span><span>using Plots
+</span><span>using Flux: Dense, Chain, relu, flatten, gpu, fmap
+</span><span>
+</span><span><i># Utility: move to GPU if available</i>
+</span><span>device(x) = CUDA.has_cuda() ? cu(x) : x
+</span><span>
+</span><span><i># Data loading and preprocessing (used in both training and reloading)</i>
+</span><span>function load_data()
+</span><span style="--n:4"><b>    </b><i># Load MNIST data</i>
+</span><span style="--n:4"><b>    </b>train_x, train_y = MLDatasets.MNIST.traindata()
+</span><span style="--n:4"><b>    </b>test_x,  test_y  = MLDatasets.MNIST.testdata()
+</span><span>
+</span><span style="--n:4"><b>    </b><i># Convert images to Float32 and send to device (GPU if available)</i>
+</span><span style="--n:4"><b>    </b>train_x = device(Float32.(train_x))
+</span><span style="--n:4"><b>    </b>test_x  = device(Float32.(test_x))
+</span><span>
+</span><span style="--n:4"><b>    </b><i># One-hot encode labels and send to device</i>
+</span><span style="--n:4"><b>    </b>train_y_onehot = device(Flux.onehotbatch(train_y, 0:9))
+</span><span style="--n:4"><b>    </b>test_y_onehot  = device(Flux.onehotbatch(test_y, 0:9))
+</span><span>
+</span><span style="--n:4"><b>    </b>return train_x, train_y_onehot, test_x, test_y_onehot
+</span><span>end
+</span><span>
+</span><span><i># Build the model and send it to the appropriate device</i>
+</span><span>function build_model()
+</span><span style="--n:4"><b>    </b>model = Chain(
+</span><span style="--n:8"><b>        </b>flatten,
+</span><span style="--n:8"><b>        </b>Dense(28*28, 128, relu),
+</span><span style="--n:8"><b>        </b>Dense(128, 10)
+</span><span style="--n:4"><b>    </b>)
+</span><span style="--n:4"><b>    </b>return device(model)
+</span><span>end
+</span><span>
+</span><span><i># Define the loss function</i>
+</span><span>loss_function(model, x, y) = logitcrossentropy(model(x), y)
+</span><span>
+</span><span><i># Training loop with optional checkpointing</i>
+</span><span>function train_model!(model, train_x, train_y;
+</span><span style="--n:22"><b>                      </b>epochs=5, batch_size=128,
+</span><span style="--n:22"><b>                      </b>checkpoint_interval=5, checkpoint_prefix="checkpoint_epoch")
+</span><span style="--n:4"><b>    </b>opt = ADAM(0.0001)
+</span><span style="--n:4"><b>    </b>params = Flux.params(model)
+</span><span style="--n:4"><b>    </b>train_loader = DataLoader((train_x, train_y), batchsize=batch_size, shuffle=true)
+</span><span style="--n:4"><b>    </b>current_epoch = 0
+</span><span>
+</span><span style="--n:4"><b>    </b>for epoch in 1:epochs
+</span><span style="--n:8"><b>        </b>for (x_batch, y_batch) in train_loader
+</span><span style="--n:12"><b>            </b>grads = gradient(() -&gt; loss_function(model, x_batch, y_batch), params)
+</span><span style="--n:12"><b>            </b>Flux.Optimise.update!(opt, params, grads)
+</span><span style="--n:8"><b>        </b>end
+</span><span style="--n:8"><b>        </b>current_epoch += 1
+</span><span>
+</span><span style="--n:8"><b>        </b><i># Compute a sample loss on a fixed subset</i>
+</span><span style="--n:8"><b>        </b>subset_x = train_x[:, :, 1:1000]
+</span><span style="--n:8"><b>        </b>subset_y = train_y[:, 1:1000]
+</span><span style="--n:8"><b>        </b>current_loss = loss_function(model, subset_x, subset_y)
+</span><span style="--n:8"><b>        </b>println("Epoch $(current_epoch) complete. Sample training loss = $(current_loss)")
+</span><span>
+</span><span style="--n:8"><b>        </b><i># Save checkpoint at the given interval or on final epoch</i>
+</span><span style="--n:8"><b>        </b>if (current_epoch % checkpoint_interval == 0) || (epoch == epochs)
+</span><span style="--n:12"><b>            </b><i># Save CPU version of model parameters (optimizer state is not saved)</i>
+</span><span style="--n:12"><b>            </b>model_params = cpu.(Flux.params(model))
+</span><span style="--n:12"><b>            </b>filename = "$(checkpoint_prefix)$(current_epoch).bson"
+</span><span style="--n:12"><b>            </b>BSON.@save filename model_params current_epoch
+</span><span style="--n:12"><b>            </b>println("Checkpoint saved for epoch $(current_epoch) in file $(filename)")
+</span><span style="--n:8"><b>        </b>end
+</span><span style="--n:4"><b>    </b>end
+</span><span>
+</span><span style="--n:4"><b>    </b>return model, current_epoch
+</span><span>end
+</span><span>
+</span><span>
+</span><span><i># Load data (common to both training and resuming)</i>
+</span><span>train_x, train_y, test_x, test_y = load_data();
+</span><span>
+</span><span><i># Build the model</i>
+</span><span>model = build_model()
+</span><span>
+</span><span><i># First phase: Train for 5 epochs and save checkpoint</i>
+</span><span>first_phase_epochs = 5
+</span><span>model, current_epoch = train_model!(model, train_x, train_y; epochs=first_phase_epochs, checkpoint_interval=first_phase_epochs)
+</span><span>checkpoint_file = "checkpoint_epoch$(current_epoch).bson"
+</span><span>println("Checkpoint saved after training for $(current_epoch) epoch(s)")
+</span><span>
+</span><span><i># Second phase: Reload checkpoint and retrain</i>
+</span><span>println("Reloading checkpoint from file $(checkpoint_file)...")
+</span><span>BSON.@load checkpoint_file model_params current_epoch
+</span><span>model_params = cu.(model_params);
+</span><span>Flux.loadparams!(model, model_params)
+</span><span>println("Checkpoint reloaded. Resuming training from epoch $(current_epoch + 1)")
+</span><span>
+</span><span><i># Continue training until total of 10 epochs is reached</i>
+</span><span>total_epochs = 10
+</span><span>remaining_epochs = total_epochs - current_epoch
+</span><span>model, final_epoch = train_model!(model, train_x, train_y; epochs=remaining_epochs, checkpoint_interval=remaining_epochs)
+</span><span>
+</span><span>println("Training complete at epoch $(current_epoch + final_epoch)")
+</span></code></pre></div>
+  <figure class="fig"><a href="/images/Retrain.png"><img src="/images/Retrain.png" width="3108" height="1496" alt="Terminal output of the first five training epochs, the saved checkpoint, and training resumed from it" loading="lazy"></a></figure>
+   <h2 id="mixed-precision-training-float16-on-gpu">Mixed-Precision Training (Float16 on GPU)</h2>
+ <p>Modern GPUs can achieve higher throughput with lower precision (FP16/BFloat16) using tensor cores.</p>
+ <p>Flux can leverage this by training with Float16 weights and gradients (mixed precision). This reduces memory usage and can significantly speed up math-intensive models on supported GPUs.</p>
+ <p>The main idea is to perform the forward pass and gradient computations in FP16 (for speed) while maintaining an FP32 “master copy” of the weights.</p>
+ <p>During updates, gradients are cast to FP32 so that the weight update 𝑤 = 𝑤 − 𝜂 × grad is computed in higher precision.</p>
+  <h3 id="the-problem-with-pure-fp16-training">The Problem with Pure FP16 Training</h3>
+ <p>When casting both data and model parameters entirely to FP16—especially when also normalizing inputs (e.g. dividing by 255)— risk running into severe precision issues.</p>
+ <p>FP16 only provides about 3 decimal digits of precision, and small gradient values or scaling operations can cause underflow or rounding errors that accumulate during backpropagation. resulting in <code>NaN</code> or <code>Inf</code> loss.</p>
+ <div class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span><i># Convert model parameters to FP16</i>
+</span><span>to_float16(x) = x isa AbstractArray ? Float16.(x) : x
+</span><span>model_f16 = fmap(to_float16, model) |&gt; gpu
+</span><span>
+</span><span><i># --- Mixed Precision Loss ---</i>
+</span><span>loss_function(x, y) = logitcrossentropy(Float32.(model_f16(x)), Float32.(y))
+</span><span>
+</span><span><i># --- Optimizer and Training Setup ---</i>
+</span><span>opt = ADAM(0.0001)
+</span><span>parameters = Flux.params(model_f16)
+</span><span>train_loader = DataLoader((train_x_16, train_y_onehot_16), batchsize=128, shuffle=true)
+</span><span>
+</span><span>for epoch in 1:5
+</span><span style="--n:4"><b>    </b>for (x_batch, y_batch) in train_loader
+</span><span style="--n:8"><b>        </b>grads = gradient(() -&gt; loss_function(x_batch, y_batch), parameters)
+</span><span style="--n:8"><b>        </b>Flux.Optimise.update!(opt, parameters, grads)
+</span><span style="--n:4"><b>    </b>end
+</span><span style="--n:4"><b>    </b><i># Loss monitoring</i>
+</span><span style="--n:4"><b>    </b>subset_x = train_x_16[:, :, :, 1:1000]
+</span><span style="--n:4"><b>    </b>subset_y = train_y_onehot_16[:, 1:1000]
+</span><span style="--n:4"><b>    </b>train_loss = loss_function(subset_x, subset_y)
+</span><span style="--n:4"><b>    </b>println("Epoch $epoch complete. Sample training loss = $train_loss")
+</span><span>end
+</span></code></pre></div>
+   <h4 id="mixed-precision-with-an-fp32-master-copy">Mixed Precision with an FP32 Master Copy</h4>
+ <ol><li>Model Initialization: <ul><li>Define your model in FP32.</li>
+</ul></li>
+<li>Master Copy Creation: <ul><li>Create a deep‑copy of the FP32 parameters (the “master copy”) on the GPU.</li>
+</ul></li>
+<li>FP16 Computation Model: <ul><li>Convert the model to FP16 (using <code>fmap(to_float16, ...)</code>) for on‑device computation.</li>
+</ul></li>
+<li>Loss Calculation: <ul><li>Do the forward pass in FP16, then cast outputs (and targets) to FP32 to compute a stable loss.</li>
+</ul></li>
+<li>Gradient Update: <ul><li>Compute gradients w.r.t. the FP16 model, cast gradients to FP32, update the FP32 master copy using ADAM, and then sync updated FP32 weights back to the FP16 model.</li>
+</ul></li>
+</ol>
+ <p><strong>Parameter Storage</strong>:</p>
+ <ul><li>Pure FP16: All parameters remain in FP16.</li>
+<li>Mixed Precision: A high-precision FP32 master copy is maintained alongside the FP16 computation model.</li>
+</ul>
+ <p><strong>Gradient Update</strong>:</p>
+ <ul><li>Pure FP16: Gradients update the FP16 parameters directly.</li>
+<li>Mixed Precision: Gradients are converted to FP32 to update the FP32 master copy, then the FP16 model is synchronized with the updated master parameters.</li>
+</ul>
+  <div id="cb20" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>using Flux
+</span><span>using Flux: Dense, Chain, relu, flatten, gpu, fmap
+</span><span>using Flux.Data: DataLoader
+</span><span>using Flux.Losses: logitcrossentropy
+</span><span>using MLDatasets, CUDA, Plots
+</span><span>using Flux.Optimise: ADAM
+</span><span>using BSON
+</span><span>
+</span><span>train_x_gpu, train_y_onehot_gpu, test_x_gpu, test_y_onehot_gpu = load_data();
+</span><span>
+</span><span><i># --- Data Preparation ---</i>
+</span><span><i># Convert and reshape training/testing data to Float16 and normalize to [0,1].</i>
+</span><span>train_x_16 = Float16.(reshape(train_x_gpu, 28, 28, 1, :));
+</span><span>test_x_16  = Float16.(reshape(test_x_gpu, 28, 28, 1, :));
+</span><span>train_y_onehot_16 = Float16.(train_y_onehot_gpu);
+</span><span>test_y_onehot_16  = Float16.(test_y_onehot_gpu);
+</span><span>
+</span><span><i># --- Model Definition (FP32) ---</i>
+</span><span>model = Chain(
+</span><span style="--n:4"><b>    </b>flatten,                 <i># Flatten the input images</i>
+</span><span style="--n:4"><b>    </b>Dense(28*28, 128, relu),  <i># First dense layer with ReLU activation</i>
+</span><span style="--n:4"><b>    </b>Dense(128, 10)           <i># Output layer (logits for 10 classes)</i>
+</span><span>)
+</span><span>
+</span><span><i># --- Create Master Copy (FP32) on GPU ---</i>
+</span><span><i># This master copy will be updated using FP32 math.</i>
+</span><span>master_params = [deepcopy(p) |&gt; gpu for p in Flux.params(model)];
+</span><span>
+</span><span><i># --- Create FP16 Model for On-device Computation ---</i>
+</span><span>to_float16(x) = x isa AbstractArray ? Float16.(x) : x;
+</span><span>model_f16 = fmap(to_float16, model) |&gt; gpu;
+</span><span>
+</span><span><i># --- Mixed Precision Loss ---</i>
+</span><span><i># Compute forward pass in FP16 then cast outputs and targets to FP32 for loss computation.</i>
+</span><span>loss_function(x, y) = logitcrossentropy(Float32.(model_f16(x)), Float32.(y))
+</span><span>
+</span><span><i># --- Optimizer Setup (for master FP32 parameters) ---</i>
+</span><span>opt = ADAM(0.0001)
+</span><span>
+</span><span>batch_size = 128
+</span><span>train_loader = DataLoader((train_x_16, train_y_onehot_16), batchsize=batch_size, shuffle=true)
+</span><span>
+</span><span>train_losses = Float32[]
+</span><span>
+</span><span>epochs = 10
+</span><span>for epoch in 1:epochs
+</span><span style="--n:4"><b>    </b>for (x_batch, y_batch) in train_loader
+</span><span style="--n:8"><b>        </b><i># Compute gradients with respect to the FP16 model parameters.</i>
+</span><span style="--n:8"><b>        </b>gs = gradient(() -&gt; loss_function(x_batch, y_batch), Flux.params(model_f16))
+</span><span>
+</span><span style="--n:8"><b>        </b><i># Update each parameter: convert the gradient to FP32 and update the master copy,</i>
+</span><span style="--n:8"><b>        </b><i># then sync the master copy back to the FP16 model.</i>
+</span><span style="--n:8"><b>        </b>for (p16, p32) in zip(Flux.params(model_f16), master_params)
+</span><span style="--n:12"><b>            </b>g = gs[p16]
+</span><span style="--n:12"><b>            </b>g32 = Float32.(g)  <i># Convert gradient to FP32</i>
+</span><span style="--n:12"><b>            </b>Flux.Optimise.update!(opt, p32, g32)
+</span><span style="--n:12"><b>            </b>p16 .= Float16.(p32)  <i># Sync updated FP32 master to FP16 model</i>
+</span><span style="--n:8"><b>        </b>end
+</span><span style="--n:4"><b>    </b>end
+</span><span>
+</span><span style="--n:4"><b>    </b><i># Evaluate loss on a subset for monitoring.</i>
+</span><span style="--n:4"><b>    </b>subset_x = train_x_16[:, :, :, 1:1000]
+</span><span style="--n:4"><b>    </b>subset_y = train_y_onehot_16[:, 1:1000]
+</span><span style="--n:4"><b>    </b>train_loss = loss_function(subset_x, subset_y)
+</span><span>
+</span><span style="--n:4"><b>    </b>push!(train_losses, Float32(train_loss))
+</span><span style="--n:4"><b>    </b>println("Epoch $epoch complete. Sample training loss = $train_loss")
+</span><span>end
+</span></code></pre></div>
+  <div class="two"> <div> <p><strong>Proper loss with learning FP32 Copy</strong></p>
+ <table class="text"><thead><tr><th scope=col>Epoch</th><th scope=col>Loss</th></tr></thead><tbody>
+<tr><td>Epoch 1 complete.</td><td>Sample training loss = 0.504</td></tr>
+<tr><td>Epoch 2 complete.</td><td>Sample training loss = 0.363</td></tr>
+<tr><td>Epoch 3 complete.</td><td>Sample training loss = 0.311</td></tr>
+<tr><td>Epoch 4 complete.</td><td>Sample training loss = 0.274</td></tr>
+<tr><td>Epoch 5 complete.</td><td>Sample training loss = 0.253</td></tr>
+</tbody></table>
+ </div> <div> <p><strong>Unstable loss with learning Everything in FP16</strong></p>
+ <table class="text"><thead><tr><th scope=col>Epoch</th><th scope=col>Loss</th></tr></thead><tbody>
+<tr class=wrong><td>Epoch 1 complete.</td><td>Sample training loss = NaN</td></tr>
+<tr class=wrong><td>Epoch 2 complete.</td><td>Sample training loss = NaN</td></tr>
+<tr class=wrong><td>Epoch 3 complete.</td><td>Sample training loss = NaN</td></tr>
+<tr class=wrong><td>Epoch 4 complete.</td><td>Sample training loss = NaN</td></tr>
+<tr class=wrong><td>Epoch 5 complete.</td><td>Sample training loss = NaN</td></tr>
+</tbody></table>
+ </div> </div>
+ <p>Things to consider</p>
+ <ol><li><a href="https://computing.stat.berkeley.edu/tutorial-parallelization/parallel-python#6-using-the-gpu-via-pytorch">The GPU memory is separate from CPU memory</a>, and transferring data from the CPU to GPU (or back) is often more costly than doing the computation on the GPU.</li>
+<li>On the other hand, GPUs can process these lower-precision operations (FP16) faster—sometimes leveraging specialized hardware like <a href="https://www.nvidia.com/en-us/data-center/tensor-cores/">Tensor Cores</a> (Processing unit in A100, H100 etc) —which results in a significant speed-up.</li>
+</ol>
+   <h4 id="memory-speed">Memory &amp; Speed</h4>
+  <div id="cb21" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>using CUDA, BenchmarkTools
+</span><span>
+</span><span>x_cpu_16 = rand(Float16, 28, 28, 1, 1000);
+</span><span>x_cpu_32 = rand(Float32, 28, 28, 1, 1000);
+</span><span>
+</span><span><i># CPU -&gt; GPU transfer time for Float16:</i>
+</span><span>@btime CUDA.@sync begin
+</span><span style="--n:4"><b>    </b>x_gpu_16 = CuArray(x_cpu_16)
+</span><span style="--n:4"><b>    </b>nothing
+</span><span>end
+</span><span><i># 350.586 μs (10 allocations: 304 bytes)</i>
+</span><span>
+</span><span><i># CPU -&gt; GPU transfer time for Float32</i>
+</span><span>@btime CUDA.@sync begin
+</span><span style="--n:4"><b>    </b>x_gpu_32 = CuArray(x_cpu_32)
+</span><span style="--n:4"><b>    </b>nothing
+</span><span>end
+</span><span><i># 690.255 μs (10 allocations: 304 bytes)</i>
+</span><span>
+</span><span>
+</span><span>x_gpu_16 = CuArray(x_cpu_16);
+</span><span>x_gpu_32 = CuArray(x_cpu_32);
+</span><span>
+</span><span><i># GPU -&gt; CPU transfer time for Float16</i>
+</span><span>@btime CUDA.@sync begin
+</span><span style="--n:4"><b>    </b>out_16 = Array(x_gpu_16)
+</span><span style="--n:4"><b>    </b>nothing
+</span><span>end
+</span><span><i># 391.073 μs (8 allocations: 1.50 MiB)</i>
+</span><span>
+</span><span><i># GPU -&gt; CPU transfer time for Float32</i>
+</span><span>@btime CUDA.@sync begin
+</span><span style="--n:4"><b>    </b>out_32 = Array(x_gpu_32)
+</span><span style="--n:4"><b>    </b>nothing
+</span><span>end
+</span><span><i># 686.994 μs (8 allocations: 2.99 MiB)</i>
+</span></code></pre></div>
+    <h4 id="tensor-core-speed-up">Tensor Core Speed Up</h4>
+  <div id="cb22" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span><i># Modified from Note 8: GPUs</i>
+</span><span>n = 1000
+</span><span>x16_gpu = CUDA.randn(Float16, n, n);
+</span><span>y16_gpu = CUDA.randn(Float16, n, n);
+</span><span>
+</span><span>x32_gpu = CUDA.randn(n, n);
+</span><span>y32_gpu = CUDA.randn(n, n);
+</span><span>
+</span><span>function matmult(x, y)
+</span><span style="--n:4"><b>    </b>z = x * y;
+</span><span style="--n:4"><b>    </b>return z
+</span><span>end
+</span><span>
+</span><span>
+</span><span>@btime CUDA.@sync z16_gpu = matmult(x16_gpu, y16_gpu);
+</span><span><i># 43.978 μs (50 allocations: 1.17 KiB)</i>
+</span><span>@btime CUDA.@sync z32_gpu = matmult(x32_gpu, y32_gpu);
+</span><span><i># 157.912 μs (50 allocations: 1.17 KiB)</i>
+</span></code></pre></div>
+  <ul><li>Float32 values use 4 bytes per element versus 2 bytes per element for Float16. Hence, transferring a Float32 array 2x data, resulting 2x time.</li>
+<li>304 bytes is the overhead of CPU -&gt; GPU transfer?</li>
+<li>The allocation size (1.50 MiB vs. 2.99 MiB) GPU -&gt; CPU corresponds to the actual data size in memory</li>
+<li>Close to 4x speed up in matrix multiplication hint the contribution of tensor cores</li>
+</ul>
+   <h4 id="gradient-scaling-optional">Gradient Scaling (Optional)</h4>
+ <p>In some cases, especially when the loss is very small, you might apply a loss scaling factor to prevent gradient underflow in FP16.</p>
+ <ol><li><strong>Add a loss scaling factor</strong> which multiply the loss before backpropagation</li>
+<li><strong>Modify loss function</strong> to return both scaled loss (backpropagation) and unscaled loss (monitoring)</li>
+<li><strong>Update the master model weight</strong> in unscaled FP32 precision and copy it back to FP16</li>
+</ol>
+  <div id="cb23" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span><i># --- Mixed Precision Loss ---</i>
+</span><span><i># Compute forward pass in FP16 then cast outputs and targets to FP32 for loss computation.</i>
+</span><span>loss_function(x, y) = logitcrossentropy(Float32.(model_f16(x)), Float32.(y))
+</span></code></pre></div>
+  <p>Change to</p>
+  <div id="cb24" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span><i># --- Mixed Precision Loss with Gradient Scaling ---</i>
+</span><span>
+</span><span>loss_scale = Float32(128.0)  <i># loss scaling factor</i>
+</span><span>
+</span><span><i># Compute forward pass in FP16, apply loss scaling, and cast to FP32 for stable loss computation</i>
+</span><span>function loss_function(x, y)
+</span><span style="--n:4"><b>    </b>outputs = model_f16(x) <i># Forward pass in FP16</i>
+</span><span style="--n:4"><b>    </b>loss = logitcrossentropy(Float32.(outputs), Float32.(y)) <i># FP32 loss computation</i>
+</span><span style="--n:4"><b>    </b>scaled_loss = loss * loss_scale <i># Scale loss</i>
+</span><span style="--n:4"><b>    </b>return scaled_loss, loss  <i># Return both scaled and unscaled loss</i>
+</span><span>end
+</span></code></pre></div>
+  <p>And</p>
+  <div id="cb25" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>for epoch in 1:epochs
+</span><span style="--n:4"><b>    </b>for (x_batch, y_batch) in train_loader
+</span><span style="--n:8"><b>        </b><i># Gradients w.r.t FP16 model Parms.</i>
+</span><span style="--n:8"><b>        </b>gs = gradient(() -&gt; loss_function(x_batch, y_batch), Flux.params(model_f16))
+</span><span>
+</span><span>
+</span><span style="--n:8"><b>        </b>for (p16, p32) in zip(Flux.params(model_f16), master_params)
+</span><span style="--n:12"><b>            </b>g = gs[p16]
+</span><span style="--n:12"><b>            </b>g32 = Float32.(g)  <i># Convert gradient to FP32</i>
+</span><span style="--n:12"><b>            </b>Flux.Optimise.update!(opt, p32, g32)
+</span><span style="--n:12"><b>            </b>p16 .= Float16.(p32)  <i># Sync updated FP32 master to FP16 model</i>
+</span><span style="--n:8"><b>        </b>end
+</span><span style="--n:4"><b>    </b>end
+</span></code></pre></div>
+  <p>Change to</p>
+  <div id="cb26" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>for epoch in 1:epochs
+</span><span style="--n:4"><b>    </b>for (x_batch, y_batch) in train_loader
+</span><span>
+</span><span style="--n:8"><b>        </b><i># Use the scaled loss for backpropagation</i>
+</span><span style="--n:8"><b>        </b>gs = gradient(Flux.params(model_f16)) do
+</span><span style="--n:12"><b>            </b>scaled_loss, _ = loss_function(x_batch, y_batch)
+</span><span style="--n:12"><b>            </b>return scaled_loss
+</span><span style="--n:8"><b>        </b>end
+</span><span>
+</span><span style="--n:8"><b>        </b>for (p16, p32) in zip(Flux.params(model_f16), master_params)
+</span><span style="--n:12"><b>            </b>g = gs[p16]
+</span><span style="--n:12"><b>            </b>g32 = Float32.(g) <i># Convert gradient to FP32</i>
+</span><span>
+</span><span style="--n:12"><b>            </b>g32 ./= loss_scale <i># Unscale the gradient</i>
+</span><span>
+</span><span style="--n:12"><b>            </b>Flux.Optimise.update!(opt, p32, g32) <i># Sync updated FP32 master (unscaled gradient)</i>
+</span><span style="--n:12"><b>            </b>p16 .= Float16.(p32)
+</span><span style="--n:8"><b>        </b>end
+</span><span style="--n:4"><b>    </b>end
+</span></code></pre></div>
+    <h3 id="references">References</h3>
+ <ul><li><a href="https://www.dropbox.com/scl/fi/xk8bc4l68oyuxhbzsnrwh/Case-Mixed-Precision-Training-NeurIPS-Expo.pdf?rlkey=jee9fp9mkus03pinbb6xj5kqz&amp;e=3&amp;dl=0">NVIDIA Mixed Precision Training Guidelines</a></li>
+<li><a href="https://forums.fast.ai/t/mixed-precision-training/20720/1">Mixed Precision Training Conceptual Understanding</a></li>
+</ul>
+    <h2 id="comparison-between-flux.jl-and-pytorch">Comparison Between Flux.jl and PyTorch</h2>
+ <table class="text cmp"><thead><tr><th scope=col>Feature</th><th scope=col>Flux (Julia)</th><th scope=col>PyTorch (Python)</th></tr></thead><tbody>
+<tr><td>Language</td><td>Pure Julia, JIT compiled</td><td>Python, with C++ backend</td></tr>
+<tr><td>GPU Support</td><td>Native via CUDA.jl</td><td>Native via CUDA</td></tr>
+<tr><td>Ease of Use</td><td>Mathematical notation, hackable, and seamless integration with custom code</td><td>Flexible with extensive documentation and plug-and-play training loops</td></tr>
+<tr><td>Ecosystem</td><td>Growing; integrates with SciML and specialized libraries (e.g., DiffEqFlux)</td><td>Mature with a large community and extensive model/tool libraries</td></tr>
+<tr><td>Performance</td><td>High performance after JIT warm-up; may incur overhead on many small ops</td><td>Highly optimized with fused kernels and efficient memory management</td></tr>
+</tbody></table>
+   <h2 id="appendix">Appendix</h2>
+  <h3 id="gpu-kernels-for-activation-function">GPU Kernels for Activation Function</h3>
+  <div id="cb27" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span><i># Adapted from Note 8: GPUs</i>
+</span><span>using CUDA, BenchmarkTools
+</span><span>using Flux: flatten
+</span><span>
+</span><span><i># Custom Kernel ReLU Activation</i>
+</span><span>function relu_kernel!(x)
+</span><span style="--n:4"><b>    </b>i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
+</span><span style="--n:4"><b>    </b>if i &lt;= length(x)
+</span><span style="--n:8"><b>        </b>x[i] = x[i] &gt; 0f0 ? x[i] : 0f0
+</span><span style="--n:4"><b>    </b>end
+</span><span style="--n:4"><b>    </b>return
+</span><span>end
+</span><span>
+</span><span>function relu_activation!(x) <i># Helper function</i>
+</span><span style="--n:4"><b>    </b>n = length(x)
+</span><span style="--n:4"><b>    </b>threads = min(n, 1024)
+</span><span style="--n:4"><b>    </b>blocks = cld(n, threads)
+</span><span style="--n:4"><b>    </b>@cuda threads=threads blocks=blocks relu_kernel!(x)
+</span><span style="--n:4"><b>    </b>return
+</span><span>end
+</span><span>
+</span><span><i># Baseline: Broadcasting-based ReLU</i>
+</span><span>function relu_builtin(x)
+</span><span style="--n:4"><b>    </b>return max.(x, 0f0)
+</span><span>end
+</span><span>
+</span><span>x = cu(randn(Float32, 28, 28, 1, 128));
+</span><span>
+</span><span><i># Custom Kernel</i>
+</span><span>@btime CUDA.@sync begin
+</span><span style="--n:4"><b>    </b>relu_activation!(x)
+</span><span style="--n:4"><b>    </b>nothing
+</span><span>end
+</span><span><i># 14.538 μs (18 allocations: 560 bytes)</i>
+</span><span>
+</span><span><i># Baseline</i>
+</span><span>@btime CUDA.@sync begin
+</span><span style="--n:4"><b>    </b>y_builtin = relu_builtin($x)
+</span><span style="--n:4"><b>    </b>nothing
+</span><span>end
+</span><span><i># 26.857 μs (70 allocations: 1.72 KiB)</i>
+</span></code></pre></div>
+   <div id="cb28" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>using CUDA, BenchmarkTools, Flux, MLDatasets, BSON, Plots, Zygote
+</span><span>
+</span><span><i># ---------------------------------------------------------------------</i>
+</span><span><i># Custom Kernel ReLU Activation (in-place version for GPU arrays)</i>
+</span><span>function simple_relu_kernel!(x)
+</span><span style="--n:4"><b>    </b>i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
+</span><span style="--n:4"><b>    </b>if i &lt;= length(x)
+</span><span style="--n:8"><b>        </b>if x[i] &lt; 0f0
+</span><span style="--n:12"><b>            </b>x[i] = 0f0
+</span><span style="--n:8"><b>        </b>end
+</span><span style="--n:4"><b>    </b>end
+</span><span style="--n:4"><b>    </b>return
+</span><span>end
+</span><span>
+</span><span>function simple_relu_activation!(x)
+</span><span style="--n:4"><b>    </b>n = length(x)
+</span><span style="--n:4"><b>    </b>threads = min(n, 1024)
+</span><span style="--n:4"><b>    </b>blocks = cld(n, threads)
+</span><span style="--n:4"><b>    </b>@cuda threads=threads blocks=blocks simple_relu_kernel!(x)
+</span><span style="--n:4"><b>    </b>return
+</span><span>end
+</span><span>
+</span><span><i># ---------------------------------------------------------------------</i>
+</span><span><i># Custom ReLU function that copies the input (to keep AD safe) and applies the kernel</i>
+</span><span>function custom_relu(x)
+</span><span style="--n:4"><b>    </b>if x isa CUDA.CuArray
+</span><span style="--n:8"><b>        </b>y = similar(x)
+</span><span style="--n:8"><b>        </b>copy!(y, x)
+</span><span style="--n:8"><b>        </b>simple_relu_activation!(y)
+</span><span style="--n:8"><b>        </b>return y
+</span><span style="--n:4"><b>    </b>else
+</span><span style="--n:8"><b>        </b>@info "Using CPU-based ReLU"
+</span><span style="--n:8"><b>        </b>return max.(x, 0f0)
+</span><span style="--n:4"><b>    </b>end
+</span><span>end
+</span><span>
+</span><span><i># Define a custom adjoint for custom_relu so Zygote doesn't try to differentiate through our GPU call.</i>
+</span><span>Zygote.@adjoint function custom_relu(x)
+</span><span style="--n:4"><b>    </b>y = custom_relu(x)
+</span><span style="--n:4"><b>    </b>function pullback(Δ)
+</span><span style="--n:8"><b>        </b><i># The derivative of ReLU is 1 for x &gt; 0, else 0.</i>
+</span><span style="--n:8"><b>        </b>return (Δ .* (x .&gt; 0f0),)
+</span><span style="--n:4"><b>    </b>end
+</span><span style="--n:4"><b>    </b>return y, pullback
+</span><span>end
+</span><span>
+</span><span><i># ---------------------------------------------------------------------</i>
+</span><span><i># Define a custom layer that applies our custom_relu</i>
+</span><span>struct CustomReLULayer
+</span><span>end
+</span><span>
+</span><span>(c::CustomReLULayer)(x) = custom_relu(x)
+</span><span>
+</span><span><i># ---------------------------------------------------------------------</i>
+</span><span><i># Utility: move data to GPU if available</i>
+</span><span>device(x) = CUDA.has_cuda() ? cu(x) : x
+</span><span>
+</span><span><i># Data loading and preprocessing</i>
+</span><span>function load_data()
+</span><span style="--n:4"><b>    </b><i># Load MNIST data</i>
+</span><span style="--n:4"><b>    </b>train_x, train_y = MLDatasets.MNIST.traindata()
+</span><span style="--n:4"><b>    </b>test_x,  test_y  = MLDatasets.MNIST.testdata()
+</span><span>
+</span><span style="--n:4"><b>    </b><i># Convert images to Float32 and send to device (GPU if available)</i>
+</span><span style="--n:4"><b>    </b>train_x = device(Float32.(train_x))
+</span><span style="--n:4"><b>    </b>test_x  = device(Float32.(test_x))
+</span><span>
+</span><span style="--n:4"><b>    </b><i># One-hot encode labels and send to device</i>
+</span><span style="--n:4"><b>    </b>train_y_onehot = device(Flux.onehotbatch(train_y, 0:9))
+</span><span style="--n:4"><b>    </b>test_y_onehot  = device(Flux.onehotbatch(test_y, 0:9))
+</span><span>
+</span><span style="--n:4"><b>    </b>return train_x, train_y_onehot, test_x, test_y_onehot
+</span><span>end
+</span><span>
+</span><span><i># Build the model using the custom ReLU layer</i>
+</span><span>function build_model()
+</span><span style="--n:4"><b>    </b>model = Chain(
+</span><span style="--n:8"><b>        </b>Flux.flatten,
+</span><span style="--n:8"><b>        </b>Dense(28*28, 128),  <i># no activation here</i>
+</span><span style="--n:8"><b>        </b>CustomReLULayer(),    <i># apply our custom activation as a separate layer</i>
+</span><span style="--n:8"><b>        </b>Dense(128, 10)
+</span><span style="--n:4"><b>    </b>)
+</span><span style="--n:4"><b>    </b>return device(model)
+</span><span>end
+</span><span>
+</span><span><i># ---------------------------------------------------------------------</i>
+</span><span><i># Define the loss function</i>
+</span><span>loss_function(model, x, y) = Flux.Losses.logitcrossentropy(model(x), y)
+</span><span>
+</span><span><i># Training loop with optional checkpointing</i>
+</span><span>function train_model!(model, train_x, train_y;
+</span><span style="--n:22"><b>                      </b>epochs=5, batch_size=128,
+</span><span style="--n:22"><b>                      </b>checkpoint_interval=5, checkpoint_prefix="checkpoint_epoch")
+</span><span style="--n:4"><b>    </b>opt = Flux.Optimise.ADAM(0.0001)
+</span><span style="--n:4"><b>    </b>params = Flux.params(model)
+</span><span style="--n:4"><b>    </b>train_loader = Flux.Data.DataLoader((train_x, train_y), batchsize=batch_size, shuffle=true)
+</span><span style="--n:4"><b>    </b>current_epoch = 0
+</span><span>
+</span><span style="--n:4"><b>    </b>for epoch in 1:epochs
+</span><span style="--n:8"><b>        </b>for (x_batch, y_batch) in train_loader
+</span><span style="--n:12"><b>            </b>grads = Flux.gradient(() -&gt; loss_function(model, x_batch, y_batch), params)
+</span><span style="--n:12"><b>            </b>Flux.Optimise.update!(opt, params, grads)
+</span><span style="--n:8"><b>        </b>end
+</span><span style="--n:8"><b>        </b>current_epoch += 1
+</span><span>
+</span><span style="--n:8"><b>        </b><i># Compute a sample loss on a fixed subset</i>
+</span><span style="--n:8"><b>        </b>subset_x = train_x[:, :, 1:1000]
+</span><span style="--n:8"><b>        </b>subset_y = train_y[:, 1:1000]
+</span><span style="--n:8"><b>        </b>current_loss = loss_function(model, subset_x, subset_y)
+</span><span style="--n:8"><b>        </b>println("Epoch $(current_epoch) complete. Sample training loss = $(current_loss)")
+</span><span>
+</span><span style="--n:8"><b>        </b><i># Save checkpoint at the given interval or on final epoch</i>
+</span><span style="--n:8"><b>        </b>if (current_epoch % checkpoint_interval == 0) || (epoch == epochs)
+</span><span style="--n:12"><b>            </b>model_params = cpu.(Flux.params(model))
+</span><span style="--n:12"><b>            </b>filename = "$(checkpoint_prefix)$(current_epoch).bson"
+</span><span style="--n:12"><b>            </b>BSON.@save filename model_params current_epoch
+</span><span style="--n:12"><b>            </b>println("Checkpoint saved for epoch $(current_epoch) in file $(filename)")
+</span><span style="--n:8"><b>        </b>end
+</span><span style="--n:4"><b>    </b>end
+</span><span>
+</span><span style="--n:4"><b>    </b>return model, current_epoch
+</span><span>end
+</span><span>
+</span><span><i># ---------------------------------------------------------------------</i>
+</span><span><i># Main training workflow</i>
+</span><span>train_x, train_y, test_x, test_y = load_data();
+</span><span>model = build_model()
+</span><span>
+</span><span><i># First phase: Train for 5 epochs and save checkpoint</i>
+</span><span>first_phase_epochs = 5
+</span><span>model, current_epoch = train_model!(model, train_x, train_y; epochs=first_phase_epochs, checkpoint_interval=first_phase_epochs)
+</span><span>checkpoint_file = "checkpoint_epoch$(current_epoch).bson"
+</span><span>println("Checkpoint saved after training for $(current_epoch) epoch(s)")
+</span><span>
+</span><span><i># Second phase: Reload checkpoint and retrain</i>
+</span><span>println("Reloading checkpoint from file $(checkpoint_file)...")
+</span><span>BSON.@load checkpoint_file model_params current_epoch
+</span><span>model_params = cu.(model_params)
+</span><span>Flux.loadparams!(model, model_params)
+</span><span>println("Checkpoint reloaded. Resuming training from epoch $(current_epoch + 1)")
+</span><span>
+</span><span><i># Continue training until a total of 10 epochs is reached</i>
+</span><span>total_epochs = 10
+</span><span>remaining_epochs = total_epochs - current_epoch
+</span><span>model, final_epoch = train_model!(model, train_x, train_y; epochs=remaining_epochs, checkpoint_interval=remaining_epochs)
+</span><span>println("Training complete at epoch $(current_epoch + final_epoch)")
+</span></code></pre></div>
+{% endraw %}

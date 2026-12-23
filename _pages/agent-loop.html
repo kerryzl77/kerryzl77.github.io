@@ -1,0 +1,692 @@
+---
+layout: essay
+permalink: /agent-loop/
+title: "The Agent Loop Explained: How Modern LLM Apps Orchestrate Tools"
+excerpt: "A first-principles guide to tools, state, MCP, routing, delegation, tracing, and sandboxed coding agents."
+date: 2026-01-02
+last_modified_at: 2026-12-22
+minutes: 29
+share_image: share-agent-loop.png
+---
+{% raw %}<p id="agent-loop-opening">Agentic AI was undoubtedly the hottest label of 2025—and continues to gain momentum in 2026. But if the underlying model is still next-token prediction, what changed such that Cursor and Claude Code suddenly feel autonomous? When I first tried to understand what an agent is, three questions puzzled me: what distinguishes an agent from a chatbot or a deterministic workflow, what did LLMs add that makes this pattern work in production, and if we already have function calling, why do we need MCP at all?</p>
+<p id="agent-loop-opening-2">This post is my attempt to answer those questions end-to-end—by grounding everything in a concrete execution model you can actually implement and debug. It also walks through implementing and debugging a real agent loop—tool calls, approvals, memory/state, multi-agent handoffs, and "agentic" runtimes—by reading a run log end-to-end, using live examples from the OpenAI Agents SDK and the Claude Agent SDK. We'll start by defining the 4 primitives, then add state + MCP, cover scaling (routing + delegation), and finish with 3 runnable case studies.</p>
+<p>This post is updated as of Feb 2026, and exact model names, tool availability, and SDK/API examples can change over time.</p>
+<div class="call"><p><strong>TL;DR</strong></p>
+<ul><li>LLMs <strong>propose actions</strong>; runtimes <strong>execute</strong> them.</li>
+<li>A practical agent mental model is a while loop over model + tools + state + stop policy.</li>
+<li>API shift to <strong>Responses “Items”</strong>: actions become first-class context units.</li>
+<li><strong>State</strong> is either manual, <code>previous_response_id</code>, or a <strong>Conversation</strong> object.</li>
+<li>Tools come in 3 classes: <strong>custom functions</strong>, <strong>built-ins</strong>, <strong>remote MCP</strong>.</li>
+<li>MCP standardizes how external capabilities are exposed to hosts and runtimes. In many real systems, approvals, auth policy, and permissions are layered around MCP by the host/runtime, rather than being the protocol itself.</li>
+<li>Scaling requires tool routing, tool search/catalog patterns, and multi-agent decomposition.</li>
+<li>Coding agents work because they have <strong>verifiable signals</strong> (tests/builds/diffs).</li>
+</ul>
+</div>
+<div id="agent-loop-primitives" class="call"><p><strong>The 4 primitives (we’ll reuse these labels throughout)</strong></p>
+<ul><li><strong>Model</strong>: proposes the next action (text or a tool call).</li>
+<li><strong>Runtime</strong>: executes tools, applies policy/approvals, and orchestrates the loop.</li>
+<li><strong>State</strong>: everything that conditions the <em>next</em> model step — conversation history, tool results, memory, summaries, environment snapshots, and runtime-injected context.</li>
+<li><strong>Tools</strong>: capabilities the runtime can invoke on the model’s behalf.</li>
+</ul>
+</div>
+<div id="agent-loop-production-runtime-model"><figure class="fig"><a href="/Agent/The%20Agent%20Loop%20Explained%20How%20Modern%20LLM%20Apps%20Orche/The%20Agent%20Loop%20-%20Production%20Runtime%20Model.png"><img src="/Agent/The%20Agent%20Loop%20Explained%20How%20Modern%20LLM%20Apps%20Orche/The%20Agent%20Loop%20-%20Production%20Runtime%20Model.png" width="4360" height="1854" alt="Agent loop production runtime model" loading="lazy"></a><figcaption>Production runtime model</figcaption></figure>
+</div>
+<h2 id="s01-first-principles">1. First principles — What the model is (and isn’t)</h2>
+<p>Given that an LLM is fundamentally doing next-token prediction, “function calling” is just the model being trained to reliably emit a <strong>structured action format</strong> (a tool call) when the situation calls for it.</p>
+<p>Crucially, <strong>the LLM doesn’t execute functions</strong>. It only produces something equivalent to:</p>
+<blockquote><p>“I want to call tool X with arguments Y.”</p>
+</blockquote>
+<p>Then a <strong>runtime</strong>—your application code, or a platform runtime—does the real work: it parses that structured request, calls the underlying function/API, and <strong>appends the tool’s result back into the conversation</strong> so the model can continue.</p>
+<p>That “propose vs. execute” boundary is the root of agent orchestration:</p>
+<ul><li>the model proposes actions,</li>
+<li>the runtime executes them,</li>
+<li>the history extends with each turn—including tool call responses and model reasoning,</li>
+<li>the loop continues until the model decides it's done (or an external condition triggers: max turns, budget, or a policy gate).</li>
+</ul>
+<figure class="fig tall"><a href="/Agent/The%20Agent%20Loop%20Explained%20How%20Modern%20LLM%20Apps%20Orche/image.png"><img src="/Agent/The%20Agent%20Loop%20Explained%20How%20Modern%20LLM%20Apps%20Orche/image.png" width="2812" height="4744" alt="OpenAI tool call loop" loading="lazy"></a><figcaption><a class="cite" id="cite-1" href="#ref-1">[1]</a> OpenAI Tool Call</figcaption></figure>
+<h2 id="s02-agent-loop">2. The agent loop — The smallest useful orchestration</h2>
+<p>While people define "agent" differently—an LLM with tools, an LLM that can take actions—I define an agent as a <strong>control loop</strong> around a <strong>model</strong>, a <strong>tool environment</strong>, <strong>state</strong>, and a <strong>stop policy</strong>. If you skim the OpenAI Agents SDK, the <code>Runner</code> in <a class="cite" href="#ref-12" id="cite-12">[12]</a> is basically an implementation of that loop: take the current state, ask the model what to do next, optionally run tools, then feed results back and repeat.</p>
+<p>There are various agent prompting methods—Chain of Thought [CoT] reasoning <a class="cite" href="#ref-18" id="cite-18">[18]</a>, multi-agent (deep research) system <a class="cite" href="#ref-19" id="cite-19">[19]</a>, and others. Here, we'll use the foundational ReAct framework as our running example:</p>
+<blockquote><p><strong>Agent loop =</strong> reason → act → observe → reason (ReAct-style <a class="cite" href="#ref-2" id="cite-2">[2]</a> <a class="cite" href="#ref-3" id="cite-3">[3]</a>), until stop.</p>
+</blockquote>
+<p>I’ll keep this abstract for now and make it concrete once we’ve introduced tools + conversation state. Much of what people experience as “agentic” behavior emerges from the loop, tool environment, runtime policy, and state management, rather than from a single model call alone.</p>
+<p><strong>Stop conditions (few examples):</strong></p>
+<ul><li>Codex: the model emits a final message (no <code>tool_call</code>), hence stop <a class="cite" href="#ref-1" id="cite-1-2">[1]</a></li>
+<li>Max turns / budget is reached <a class="cite" href="#ref-9" id="cite-9">[9]</a></li>
+<li>A tool error is fatal, or a policy/approval gate blocks an action</li>
+</ul>
+<h2 id="s03-tool-calling-101">3. Tool calling 101 — Actions as a data model</h2>
+<p>Tool calling (as popularized by OpenAI’s function calling in 2023) is the simplest “action interface”: instead of only writing text, the model can output a structured request to call a function—classic tutorials use <code>get_weather</code>. A common misunderstanding I had before is thinking “the model decides to call a tool” and “the tool gets called” are two separate “systems.” In practice, they’re one control loop: <strong>send the model the available tools + the current history</strong>, and the model may directly output a structured tool request (with the exact tool name + args). Then the runtime executes it and appends the result back. In <a href="#s04-conversation-state">Section 4</a> and <a href="#s08-case-study-1">Case study 1</a>, we'll look at the next building block: the <strong>API contract</strong> (Chat Completions vs Responses) and how it changes how tool calls are serialized, streamed, and appended back into the loop. Using Codex as an example: tool calling means the model emits a structured request (<code>function_call</code>), and the runtime executes it. In Codex, a single turn's output can include a short preamble plus one or more <code>function_call</code> items—text and tool calls can appear together—so the loop should continue as long as any tool calls are present, and stop only when a turn produces no tool calls. <a class="cite" href="#ref-16" id="cite-16">[16]</a> <a class="cite" href="#ref-17" id="cite-17">[17]</a></p>
+<p>After the LLM can <em>suggest</em> an action, the runtime needs to do the hard work: (1) <strong>parse</strong> the tool-call out of a streamed response, (2) <strong>validate</strong> arguments against a schema, (3) apply <strong>policy/guardrails</strong> (permissions, path boundaries, approvals), (4) <strong>execute the tool</strong> (sandboxed / local / remote), and (5) package results (truncation, metadata, logs) before the next round. This "tool runtime" layer is usually the hardest part to make production-grade, because <strong>all the safety + audit trail + context management</strong> lives here, not in the model. OpenCode is a solid reference pattern: it uses the Vercel AI SDK streaming interface, where the SDK emits <code>tool-call</code> / <code>tool-result</code> events (keyed by <code>toolCallId</code>), and the session layer can mark the tool part as <strong>running → completed</strong> while tracking timing/metadata for logging. Tools are exposed through a wrapper (<code>resolveTools</code>) that attaches schemas and centralizes execution hooks, and the tool wrapper can enforce <strong>argument validation</strong> plus <strong>output truncation</strong> so results don't explode context; guardrails show up as an explicit permission gate (<code>ask()</code>), and the final tool result is fed back automatically as the next-turn context. <a class="cite" href="#ref-24" id="cite-24">[24]</a> In Codex runtimes, there's often an extra orchestrator layer: tool execution can be <strong>parallelized</strong> when safe, and dangerous actions go through <strong>approval → sandbox selection → execution</strong> (e.g., running shell commands inside a sandbox with allowlists + audit logging, and prompting for approval when leaving the sandbox or doing riskier actions). <a class="cite" href="#ref-25" id="cite-25">[25]</a></p>
+<h2 id="s04-conversation-state">4. Conversation state — How history actually works</h2>
+<p><strong>State</strong> is whatever you feed into the <em>next</em> model call. In practice, that’s a growing history list plus the tool results you append. There are two orthogonal choices to understand here:</p>
+<p><strong>A. API surface (request shape from OpenAI)</strong></p>
+<ul><li><strong>Chat Completions</strong>: you send a <code>messages=[...]</code> list each turn (classic chat format).</li>
+<li><strong>Responses</strong>: you send <code>input=[...]</code> (and get a richer event/item stream), where built-in tools, reasoning items, and function calls are all first-class.</li>
+</ul>
+<p><strong>B. State management (who carries the conversation memory)</strong></p>
+<ul><li><strong>Client-managed</strong>: you store history in your DB and send whatever context you want each turn.</li>
+<li><strong>Server-managed</strong>: the provider carries forward prior context for you (e.g., OpenAI’s <code>previous_response_id</code> chaining).</li>
+</ul>
+<p>Anthropic unifies Messages API (<code>/v1/messages</code>, client-managed only) for native tool use, streaming, structured output, extended thinking—all in a single <code>messages.create()</code> call.</p>
+<h3 id="s04-1-manual-history">4.1 Manual history list (classic)</h3>
+<p>You send a <code>messages=[...]</code> list each turn and append <code>{user messages, assistant items/tool calls, tool outputs}</code> yourself. This is the default pattern for both OpenAI Chat Completions and Anthropic Messages API.</p>
+<h3 id="s04-2-previous-response-id">4.2 <code>previous_response_id</code> chaining</h3>
+<p>Responses lets callers pass a prior response id to chain prior context server-side.</p>
+<div class="code"><div class="bar"><span>Python</span><button type="button" class="copy js">Copy</button></div><pre><code><span>res1 = client.responses.create(
+</span><span style="--n:4"><b>    </b>model="gpt-6.2-sol",
+</span><span style="--n:4"><b>    </b>input="What is the capital of France?",
+</span><span style="--n:4"><b>    </b>store=True
+</span><span>)
+</span><span>
+</span><span>res2 = client.responses.create(
+</span><span style="--n:4"><b>    </b>model="gpt-6.2-sol",
+</span><span style="--n:4"><b>    </b>input="And its population?",
+</span><span style="--n:4"><b>    </b>previous_response_id=res1.id,  <i># Automatic context!</i>
+</span><span style="--n:4"><b>    </b>store=True
+</span><span>)
+</span></code></pre></div>
+<p>Server-side state can help with context management and cost optimization <a class="cite" href="#ref-4" id="cite-4">[4]</a>. Separately, Anthropic-style prompt caching is another pattern for reducing repeated prefix cost; that is a different mechanism and should be cited separately from OpenAI conversation-state docs <a class="cite" href="#ref-26" id="cite-26">[26]</a>.</p>
+<p>Modern agent APIs increasingly treat actions, tool calls, tool outputs, and messages as first-class context units. Some APIs may also expose reasoning-related artifacts or summaries, but the durable architectural point is the shift from “chat text only” to an action log.</p>
+<h3 id="s04-3-conversation-objects">4.3 Conversation objects / session-backed state</h3>
+<p>A third pattern is conversation- or session-backed state, where the provider SDK or API exposes a conversation object that the runtime can resume, trace, compact, and extend.</p>
+<h3 id="s04-4-compaction">4.4 Compaction — managing context windows</h3>
+<p>When history grows beyond context limits, the agent triggers compaction. This is the same mental model as Cursor/Claude Code “summaries,” but made explicit in the agent loop.</p>
+<p>One concrete implementation pattern, visible in Codex-style runtimes, is history compaction: when the active context grows too large, the runtime replaces a long action log with a compressed summary plus recent high-signal context. The exact thresholds and mechanics are implementation-specific <a class="cite" href="#ref-16" id="cite-16-2">[16]</a>.</p>
+<ol><li><strong>Trigger Check</strong> — Before each turn, check if <code>total_tokens &gt;= auto_compact_limit</code></li>
+<li><strong>Collect Everything</strong> — Gather ALL history: messages, <code>function_call</code>, <code>function_call_output</code>, reasoning</li>
+<li><strong>Extract User Messages</strong> — From most recent backward, up to some number of tokens (truncating if needed)</li>
+<li id="agent-loop-compaction-step-4"><strong>Summarize</strong> — Send entire history + Codex system prompt <a class="cite" href="#ref-17" id="cite-17-2">[17]</a> to the model</li>
+<li id="agent-loop-compaction-step-5"><strong>Rebuild &amp; Replace</strong> — New history = <code>initial_context</code> + <code>recent_user_messages</code> + <code>summary_message</code></li>
+</ol>
+<p>Keep system prompt and most recent user messages. Assistant responses, tool calls, and reasoning get distilled into a single summary. The agent loop continues with a compressed window.</p>
+
+<p><strong>Example: Before compaction (15 items):</strong></p>
+<div class="code" id="agent-loop-compaction-before"><div class="bar"><span>JSON</span><button type="button" class="copy js">Copy</button></div><pre><code><span>[
+</span><span style="--n:2"><b>  </b>{"type": "message", "role": "system", "content": [{"type": "input_text", "text": "You are a coding assistant."}]},
+</span><span style="--n:2"><b>  </b>{"type": "message", "role": "system", "content": [{"type": "input_text", "text": "[Environment] cwd=/project"}]},
+</span><span style="--n:2"><b>  </b>{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Create a FastAPI hello world"}]},
+</span><span style="--n:2"><b>  </b>{"type": "reasoning", "summary": ["Need to create main.py", "Will use FastAPI"]},
+</span><span style="--n:2"><b>  </b>{"type": "function_call", "call_id": "call_001", "name": "shell", "arguments": "{\"command\": [\"cat\", \"&gt;\", \"main.py\"]}"},
+</span><span style="--n:2"><b>  </b>{"type": "function_call_output", "call_id": "call_001", "output": "{\"exit_code\": 0}"},
+</span><span style="--n:2"><b>  </b>{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "I've created main.py..."}]},
+</span><span style="--n:2"><b>  </b>{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Add a /health endpoint"}]},
+</span><span style="--n:2"><b>  </b>{"type": "function_call", "call_id": "call_002", "name": "apply_patch", "arguments": "{\"patch\": \"...\"}"},
+</span><span style="--n:2"><b>  </b>{"type": "function_call_output", "call_id": "call_002", "output": "{\"success\": true}"},
+</span><span style="--n:2"><b>  </b>{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Added /health endpoint..."}]},
+</span><span style="--n:2"><b>  </b>{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Run the tests"}]},
+</span><span style="--n:2"><b>  </b>{"type": "function_call", "call_id": "call_003", "name": "shell", "arguments": "{\"command\": [\"pytest\"]}"},
+</span><span style="--n:2"><b>  </b>{"type": "function_call_output", "call_id": "call_003", "output": "{\"exit_code\": 0, \"stdout\": \"3 passed\"}"},
+</span><span style="--n:2"><b>  </b>{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "All tests passed!"}]}
+</span><span>]
+</span></code></pre></div>
+<p><strong>After compaction (6 items):</strong></p>
+<div class="code" id="agent-loop-compaction-after"><div class="bar"><span>JSON</span><button type="button" class="copy js">Copy</button></div><pre><code><span>[
+</span><span style="--n:2"><b>  </b>{"type": "message", "role": "system", "content": [{"type": "input_text", "text": "You are a coding assistant."}]},
+</span><span style="--n:2"><b>  </b>{"type": "message", "role": "system", "content": [{"type": "input_text", "text": "[Environment] cwd=/project"}]},
+</span><span style="--n:2"><b>  </b>{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Create a FastAPI hello world"}]},
+</span><span style="--n:2"><b>  </b>{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Add a /health endpoint"}]},
+</span><span style="--n:2"><b>  </b>{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Run the tests"}]},
+</span><span style="--n:2"><b>  </b>{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "[Summary] Built FastAPI app with /health endpoint. All 3 tests passing."}]}
+</span><span>]
+</span></code></pre></div>
+<p id="agent-loop-context-management">In fact, there are other ways to further improve context management. Since each compaction inevitably loses some information, one approach is to write conversation history to a file and allow the agent to retrieve it on demand—for example, using grep to pull specific details when needed <a class="cite" href="#ref-20" id="cite-20">[20]</a>. This pattern also applies to other context-heavy scenarios, such as verbose terminal output, which can similarly be stored as files for selective retrieval <a class="cite" href="#ref-21" id="cite-21">[21]</a>.</p>
+<h2 id="s05-mcp-in-practice">5. MCP in practice — Why it exists and what it changes</h2>
+<p>At this point, you already have tool calling—so why MCP?</p>
+<p><strong>Tool calling</strong> defines the <em>shape of an action</em> (“call X with args Y”). <strong>MCP</strong> standardizes how tools, resources, and prompts can be exposed by external systems to hosts and runtimes. A useful analogy is JDBC/ODBC, but for LLM-connected capabilities. The analogy is not exact, but it captures the idea of a shared interface layer.</p>
+<ul><li><strong>Before MCP:</strong> you hardcode tool schemas + auth per integration inside your app/runtime.</li>
+<li><strong>With MCP:</strong> you register a server, discover its tool catalog, and enforce permissions/approvals centrally—your runtime plugs into integrations like plugins.</li>
+</ul>
+<h3 id="s05-1-mental-model">5.1 Mental model — MCP as a shared tool host</h3>
+<p>Most MCP servers <em>do</em> look like “wrappers around APIs”—and that’s not a knock, that’s the point. Instead of everyone writing their own Gmail wrapper / ClickHouse wrapper / Figma wrapper with different schemas and auth flows, an MCP server provides a <strong>standard discovery + invocation interface</strong> (“list tools”, “call tool”, etc.), and the client (the protocol handler inside MCP hosts like Cursor or Claude Desktop) can plug into it the same way across apps.</p>
+<ul><li><strong>Example: Gmail MCP</strong><ul><li>If you build an agent that researches a company and drafts an email to a hiring manager, a Gmail MCP server can expose a tool like “create draft” that internally calls Gmail’s API. Someone else can reuse the same MCP server by configuring their own credentials, without rewriting the tool schema plumbing.</li>
+</ul></li>
+<li><strong>Example: ClickHouse (DB-class MCP)</strong><ul><li>Database MCP servers are a “resource access” pattern: once you configure credentials, the model can query a database through standardized tools (and depending on permissions, possibly write). This is exactly the “connect AI to where data lives” motivation MCP was designed for.</li>
+</ul></li>
+</ul>
+<p><strong>How it shows up in the OpenAI ecosystem <a class="cite" href="#ref-5" id="cite-5">[5]</a>:</strong> you register the MCP server in the <code>tools</code> list (server URL / connector + optional permissions), and the runtime can fetch the server’s tool catalog and call those tools as part of the same <strong>Responses Items</strong> action log we introduced earlier.</p>
+<h2 id="s06-scaling-up">6. Scaling up — Tool overload, routing, and tool search</h2>
+<p>Once the agent starts to work, the first thing that breaks is <em>not</em> “the loop” — it’s <strong>tool overload</strong>.</p>
+<p>If we give the model a small toolbelt (<code>get_weather</code>, <code>web_search</code>) and a tight scope, we can keep things close to a workflow: fewer tools, clearer routing, less ambiguity. But as we make an agent more “general” (coding agents are the canonical example), the tool count goes from <strong>5 → 20 → 200</strong> fast. Here's the issue: when you register a tool—whether MCP or native—it appears as a JSON schema in the model's context. For example, a simple browser interaction tool might look like this:</p>
+<p><strong>Example: browser_click tool schema</strong></p>
+<div class="code"><div class="bar"><span>JSON</span><button type="button" class="copy js">Copy</button></div><pre><code><span>{
+</span><span style="--n:2"><b>  </b>"name": "browser_click",
+</span><span style="--n:2"><b>  </b>"description": "Perform click on a web page",
+</span><span style="--n:2"><b>  </b>"parameters": {
+</span><span style="--n:4"><b>    </b>"type": "object",
+</span><span style="--n:4"><b>    </b>"properties": {
+</span><span style="--n:6"><b>      </b>"element": {
+</span><span style="--n:8"><b>        </b>"type": "string",
+</span><span style="--n:8"><b>        </b>"description": "Human-readable element description..."
+</span><span style="--n:6"><b>      </b>},
+</span><span style="--n:6"><b>      </b>"ref": {
+</span><span style="--n:8"><b>        </b>"type": "string",
+</span><span style="--n:8"><b>        </b>"description": "Exact target element reference from the page snapshot"
+</span><span style="--n:6"><b>      </b>},
+</span><span style="--n:6"><b>      </b>"button": {
+</span><span style="--n:8"><b>        </b>"type": "string",
+</span><span style="--n:8"><b>        </b>"enum": ["left", "right", "middle"]
+</span><span style="--n:6"><b>      </b>}
+</span><span style="--n:4"><b>    </b>},
+</span><span style="--n:4"><b>    </b>"required": ["element", "ref"],
+</span><span style="--n:4"><b>    </b>"additionalProperties": false
+</span><span style="--n:2"><b>  </b>}
+</span><span>}
+</span></code></pre></div>
+<p>Now multiply this by 50 or 200 tools. At that point, “dump all tool schemas into the prompt” becomes expensive and brittle: you burn context on definitions and <strong>tool selection quality degrades</strong>. Anthropic explicitly calls this out and motivates <strong>tool search / tool retrieval</strong>: load only the tool specs you need <em>when you need them</em>.</p>
+<p>My rule of thumb (opinion, but it holds up in practice):</p>
+<blockquote><p>If the task needs many tools to do well, you’ll eventually need routing.</p>
+<p>Routing can mean “smarter tool gating inside one agent,” or “multiple agents with smaller toolsets.”</p>
+</blockquote>
+<p>In practice, a common failure mode is that tool descriptions begin competing for context, and tool selection quality starts to degrade. You usually end up with one (or a mix) of these mitigations:</p>
+<ul><li><strong>Tool gating / allowlists (least privilege) <a class="cite" href="#ref-6" id="cite-6">[6]</a>.</strong> Don’t show every tool every time. Restrict tools by context (and for MCP, by server-side permissions / allowlists). Fewer tools → less confusion → lower latency.</li>
+<li><strong>A routing/triage step <a class="cite" href="#ref-8" id="cite-8">[8]</a>.</strong> Add a cheap first step that classifies “what bucket is this?” (billing vs refund vs technical) and then exposes only the relevant tool subset (or hands off to a specialist agent).</li>
+<li><strong>Hierarchical decomposition.</strong> Treat “big capability” as a composition of smaller ones:<ul><li><em>agent-as-tool</em> (delegate subtasks but keep control), or</li>
+<li><em>handoff</em> (transfer control). (We’ll formalize these in the next section)</li>
+</ul></li>
+<li><strong>Tool catalog retrieval (“tool search”) <a class="cite" href="#ref-6" id="cite-6-2">[6]</a>.</strong> Keep a tool catalog outside the prompt, retrieve top-k relevant tool specs, and only load those. This is basically RAG, but for tools.</li>
+<li><strong>Deterministic harness + non-deterministic decisions.</strong> If the agent will run long, wrap it in an orchestration layer that’s deterministic about execution/retries/state, while letting the LLM be non-deterministic about decisions. Temporal <a class="cite" href="#ref-9" id="cite-9-2">[9]</a> describes this split cleanly: deterministic <em>workflows</em> orchestrate; <em>activities</em> do the non-deterministic work (LLM calls, tool calls, APIs).</li>
+</ul>
+<h2 id="s07-multi-agent-architectures">7. Multi-agent architectures — Two types of delegation</h2>
+<p>Multi-agent systems are mostly a response to the scaling problem above: too many tools + too many competing behaviors in one context. If you compress the toolset and the role, the model routes better.</p>
+<p>There are <strong>two distinct delegation moves</strong> people mix up:</p>
+<ul><li><strong>Handoff = transfer control.</strong> After handoff, the other agent becomes the active controller for the conversation/next actions.</li>
+<li><strong>Agent-as-tool = delegate but keep control.</strong> The orchestrator calls a specialist agent like a tool, gets back an output, and continues driving.</li>
+</ul>
+<div class="call"><ul><li><em>Agent-as-tool</em> feels like calling a helper function.</li>
+<li><em>Handoff</em> is swapping the controller.</li>
+</ul>
+</div>
+<h3 id="s07-1-router-handoff">7.1 Router/Triage → Handoff (transfer control)</h3>
+<p>This is the customer-support archetype: a triage agent decides “billing vs refund vs tech support,” then hands off to the specialist. OpenAI <a class="cite" href="#ref-8" id="cite-8-2">[8]</a> describe this as the way to keep prompts short and let each agent stay focused.</p>
+<p>Why it works: each specialist agent gets a smaller toolset + cleaner context, and you stop contaminating one mega-context with every domain.</p>
+<h3 id="s07-2-manager-worker">7.2 Manager/Worker (parallel decomposition)</h3>
+<p>This is “deep research”: one manager breaks a task into (mostly) non-overlapping subtasks, dispatches workers, then synthesizes. OpenAI’s <a class="cite" href="#ref-8" id="cite-8-3">[8]</a> practical guide presents manager/worker decomposition as a standard way to scale breadth-heavy tasks.</p>
+<p>When it wins: research + data gathering + multi-doc synthesis, where parallelism is real and you can validate sub-results independently.</p>
+<h3 id="s07-3-agent-as-tool">7.3 Agent-as-tool / sub-agents (delegate, return control)</h3>
+<p><strong>This is the coding-agent pattern:</strong> the main agent keeps the overall thread (goal, constraints, repo state), but calls specialist sub-agents for focused work. A concrete example from Claude: <strong>code review as a sub-agent</strong>—you want the reviewer to see the full edit history / diffs and reason deeply about correctness, while keeping the main code-generation loop’s context clean and on-track. Claude’s sub-agent docs <strong><a class="cite" href="#ref-7" id="cite-7">[7]</a></strong> advocate this as a <strong>context hygiene + specialization</strong> strategy. On the OpenAI side, the same idea shows up as <strong>“agent-as-tool”</strong>: in the Agents SDK, you can expose an agent as a tool via <code>Agent.as_tool()</code> (see <code>Agent</code> in <strong><a class="cite" href="#ref-11" id="cite-11">[11]</a></strong>), so the orchestrator can delegate a subtask and then continue driving. In OpenCode (<a class="cite" href="#ref-23" id="cite-23">[23]</a> task.ts), a subagent is typically invoked via the Task tool, and it runs in a separate child session (so it inherits the parent session). Subagent tool access is usually restricted on purpose (e.g., cannot read or edit todo plan), so the subagent behaves like a controlled I/O unit, instead of "another full agent that can do anything," while still keeping the main controller's plan/state clean.</p>
+<p>Why it’s powerful: you get specialization <strong>without losing the main controller’s plan/state</strong>. And you can bound sub-agent I/O (often via structured outputs), which keeps orchestration more deterministic even when the inner reasoning isn’t.</p>
+<h3 id="s07-4-prompt-delegation">7.4 Prompt delegation — dynamic system prompts (environment + scoped rules)</h3>
+<p>Another common failure in agent loops is <strong>context drift</strong>: with sub-agents, tool calls, or history compaction, the agent gradually "forgets" the live execution state—where it is in the repo (CLI navigation is implicit: <code>cd</code>, <code>ls</code>, <code>rg</code>), what rules apply, and what <em>today</em> is (which matters the moment you do a web search and ask for the state of the art).</p>
+<p>OpenCode's <a class="cite" href="#ref-22" id="cite-22">[22]</a> fix is to treat the system prompt as <strong>dynamic</strong>, not static: it's rebuilt every loop iteration as a layered prompt—<strong>header + base instructions + environment + custom rules + per-message overrides</strong>—so the agent always gets a fresh "where am I / what time is it" anchor. Concretely, it injects an <code>&lt;env&gt;</code> snapshot each turn (e.g., <code>Working directory: ${Instance.directory}</code>, <code>Is directory a git repo: ...</code>, <code>Platform: ${process.platform}</code>, <code>Today's date: ${new Date().toDateString()}</code>), and can optionally include a lightweight file listing, so the next action is grounded in the real workspace rather than stale memory. One thing to note: as Manus's blog (<a class="cite" href="#ref-20" id="cite-20-2">[20]</a>) points out, if we keep the unchanged prefix (project-level + model-level instructions) stable and only append the dynamic part (like <code>&lt;env&gt;</code>), we can maximize KV-cache hits, which directly reduces latency and cost across agent turns.</p>
+<p>In addition, we might also apply <strong>hierarchical instructions</strong>. Suppose you work in a monorepo: backend rules live in <code>be/</code>, frontend rules live in <code>fe/</code>, so each folder has its own rules <strong>without stuffing everything into every call</strong> (instead of one noisy global blob). OpenCode does this by loading local rules by walking upward from the current directory (<code>AGENTS.md</code>), then applying global rules (e.g. <code>~/.config/opencode/AGENTS.md</code>).</p>
+<h2 id="s08-case-study-1">8. Case study 1 — Weather agent: ChatCompletions vs Responses</h2>
+<p>The examples in this section are current API-shape illustrations, not timeless architectural truths. Keep the mental model; expect exact object names and request fields to evolve.</p>
+<p><strong>Goal:</strong> implement a tiny weather agent loop twice—once with Chat Completions, once with Responses—so you can see exactly what gets stored, what gets appended, and what gets sent back on the next turn.</p>
+<p><strong>What to look for:</strong> where the tool call lives, where the tool output goes, and what the “state” object looks like between turns.</p>
+<p><strong>What we’re comparing:</strong> the same one-tool agent loop, implemented twice. The loop is identical (model proposes → runtime executes → state grows); the difference is the <strong>action log serialization</strong>: <strong>Chat Completions</strong> nests tool calls inside assistant messages, while the <strong>Responses API</strong> emits typed <strong>Items</strong> in the output stream.</p>
+<p><strong>Chat Completions: actions live inside assistant messages</strong></p>
+<ul><li>Tool requests appear under <code>message.tool_calls</code></li>
+<li>You append tool results as <code>{"role":"tool","tool_call_id":..., "content":...}</code></li>
+</ul>
+<p><strong>Responses: actions are first-class Items</strong></p>
+<ul><li>Output is a list of typed Items: <code>message</code>, <code>reasoning</code>, <code>function_call</code>, <code>function_call_output</code>, etc.</li>
+<li>This is the “unifying trick”: <strong>context becomes a log of actions</strong>, not just chat text.</li>
+</ul>
+<details class="more"><summary>Response API vs Chat Completion API in Tool Call</summary>
+<div class="call"><p>For Responses, <code>name/description/parameters </code>are top-level on the tool definition (no nested <code>function</code> key).</p>
+</div>
+<p><strong>Response API vs Chat Completions API (tool call shape)</strong></p>
+<div class="code"><div class="bar"><span>Python</span><button type="button" class="copy js">Copy</button></div><pre><code><span><i># Chat Completions tool schema shape</i>
+</span><span>{
+</span><span style="--n:2"><b>  </b>"type": "function",
+</span><span style="--n:2"><b>  </b>"function": {
+</span><span style="--n:4"><b>    </b>"name": "get_weather",
+</span><span style="--n:4"><b>    </b>"description": "Determine weather in my location",
+</span><span style="--n:4"><b>    </b>"strict": true,
+</span><span style="--n:4"><b>    </b>"parameters": {
+</span><span style="--n:6"><b>      </b>"type": "object",
+</span><span style="--n:6"><b>      </b>"properties": {"location": {"type": "string"}},
+</span><span style="--n:6"><b>      </b>"additionalProperties": false,
+</span><span style="--n:6"><b>      </b>"required": ["location"]
+</span><span style="--n:4"><b>    </b>}
+</span><span style="--n:2"><b>  </b>}
+</span><span>}
+</span></code></pre></div>
+<div class="code"><div class="bar"><span>Python</span><button type="button" class="copy js">Copy</button></div><pre><code><span><i># Responses tool schema shape</i>
+</span><span>{
+</span><span style="--n:2"><b>  </b>"type": "function",
+</span><span style="--n:2"><b>  </b>"name": "get_weather",
+</span><span style="--n:2"><b>  </b>"description": "Determine weather in my location",
+</span><span style="--n:2"><b>  </b>"parameters": {
+</span><span style="--n:4"><b>    </b>"type": "object",
+</span><span style="--n:4"><b>    </b>"properties": {"location": {"type": "string"}},
+</span><span style="--n:4"><b>    </b>"additionalProperties": false,
+</span><span style="--n:4"><b>    </b>"required": ["location"]
+</span><span style="--n:2"><b>  </b>}
+</span><span>}
+</span></code></pre></div>
+<div class="call"><p>Chat Completions returns tool calls nested under a <code>message</code>; Responses returns a distinct <code>function_call</code> Item (peer to <code>reasoning</code> / <code>message</code>).</p>
+</div>
+<div class="code"><div class="bar"><span>Python</span><button type="button" class="copy js">Copy</button></div><pre><code><span><i># Chat Completions response shape (simplified)</i>
+</span><span>{
+</span><span style="--n:2"><b>  </b>"choices": [{
+</span><span style="--n:4"><b>    </b>"message": {
+</span><span style="--n:6"><b>      </b>"role": "assistant",
+</span><span style="--n:6"><b>      </b>"content": None,
+</span><span style="--n:6"><b>      </b>"tool_calls": [{
+</span><span style="--n:8"><b>        </b>"id": "call_xyz789",
+</span><span style="--n:8"><b>        </b>"type": "function",
+</span><span style="--n:8"><b>        </b>"function": {
+</span><span style="--n:10"><b>          </b>"name": "get_weather",
+</span><span style="--n:10"><b>          </b>"arguments": "{\"location\": \"San Francisco\"}"
+</span><span style="--n:8"><b>        </b>}
+</span><span style="--n:6"><b>      </b>}]
+</span><span style="--n:4"><b>    </b>},
+</span><span style="--n:4"><b>    </b>"finish_reason": "tool_calls"
+</span><span style="--n:2"><b>  </b>}]
+</span><span>}
+</span></code></pre></div>
+<div class="code"><div class="bar"><span>Python</span><button type="button" class="copy js">Copy</button></div><pre><code><span><i># Responses output items shape (simplified)</i>
+</span><span>{
+</span><span style="--n:2"><b>  </b>"output": [
+</span><span style="--n:4"><b>    </b>{
+</span><span style="--n:6"><b>      </b>"id": "rs_xxx",
+</span><span style="--n:6"><b>      </b>"type": "reasoning",
+</span><span style="--n:6"><b>      </b>"content": [],
+</span><span style="--n:6"><b>      </b>"summary": []
+</span><span style="--n:4"><b>    </b>},
+</span><span style="--n:4"><b>    </b>{
+</span><span style="--n:6"><b>      </b>"id": "fc_12345xyz",
+</span><span style="--n:6"><b>      </b>"type": "function_call",
+</span><span style="--n:6"><b>      </b>"call_id": "call_12345xyz",
+</span><span style="--n:6"><b>      </b>"name": "get_weather",
+</span><span style="--n:6"><b>      </b>"arguments": "{\"location\":\"Paris, France\"}"
+</span><span style="--n:4"><b>    </b>}
+</span><span style="--n:2"><b>  </b>]
+</span><span>}
+</span></code></pre></div>
+<div class="call"><p>Tool outputs differ too:</p>
+<ul><li>Chat Completions uses role:"tool" + tool_call_id</li>
+<li>Responses uses type:"function_call_output" + call_id</li>
+</ul>
+</div>
+<div class="code"><div class="bar"><span>Python</span><button type="button" class="copy js">Copy</button></div><pre><code><span><i># Chat Completions: append tool output</i>
+</span><span>messages.append({
+</span><span style="--n:2"><b>  </b>"role": "tool",
+</span><span style="--n:2"><b>  </b>"tool_call_id": tool_call.id,
+</span><span style="--n:2"><b>  </b>"content": json.dumps(result)
+</span><span>})
+</span></code></pre></div>
+<div class="code"><div class="bar"><span>Python</span><button type="button" class="copy js">Copy</button></div><pre><code><span><i># Responses: append function_call_output item</i>
+</span><span>input_list.append({
+</span><span style="--n:2"><b>  </b>"type": "function_call_output",
+</span><span style="--n:2"><b>  </b>"call_id": item.call_id,
+</span><span style="--n:2"><b>  </b>"output": json.dumps(result)
+</span><span>})
+</span></code></pre></div>
+<div class="call"><h3 id="2dbd8e84-2ff9-80c5-9cc1-d106f3809228">Built-in tools</h3>
+<p>Tool classes today usually fall into three buckets: (1) provider-built tools such as web search, file search, code execution, computer/browser control, or image generation, (2) MCP-backed integrations exposed through remote tool hosts, and (3) custom tools defined and executed by the runtime. The durable lesson is not the exact list; it is that the model proposes actions while either the platform or the runtime mediates execution.</p>
+</div>
+<div class="code"><div class="bar"><span>Python</span><button type="button" class="copy js">Copy</button></div><pre><code><span>response = client.responses.create(
+</span><span style="--n:4"><b>    </b>model="gpt-6.2-sol",
+</span><span style="--n:4"><b>    </b>input="Who is the current president of France?",
+</span><span style="--n:4"><b>    </b>tools=[{"type": "web_search"}]  <i># Built-in tool!</i>
+</span><span>)
+</span><span><i># The API automatically executes web_search and returns a final answer</i>
+</span><span><i># Examples include provider-built tools and MCP-backed integrations</i>
+</span></code></pre></div>
+<p>Next, we’ll run the same <code>get_weather</code> task end-to-end in both APIs, so readers can see how these shapes turn into a real loop that can be copied and adapted.</p>
+</details>
+<h3 id="s08-1-responses-api">8.1 Responses API</h3>
+<p>The key of agent SDK design is <strong>structured I/O</strong>. Although “atomic agents” sound composable (connect any agent’s output to another agent’s input), in practice it’s brittle because it often degenerates into <strong>mining structure out of chat text</strong>, which is unreliable. A more standard pattern is to keep a high-level workflow, where each node is an agent, and you enforce <strong>explicit structured boundaries</strong> between nodes. In the OpenAI Agents SDK this shows up naturally via Pydantic-style schemas / structured outputs <a class="cite" href="#ref-10" id="cite-10">[10]</a>. In the Python SDK, <code>response.output</code> is often surfaced as typed Item objects (Pydantic-style), so <code>item.type</code>, <code>item.name</code>, <code>item.call_id</code>, and <code>item.arguments</code> work directly—making the action log harder to accidentally treat as untyped text.</p>
+<div class="code"><div class="bar"><span>Python</span><button type="button" class="copy js">Copy</button></div><pre><code><span>import json
+</span><span>from openai import OpenAI
+</span><span>
+</span><span>client = OpenAI()  <i># uses OPENAI_API_KEY env var</i>
+</span><span>
+</span><span>prompt = "What's the weather in Paris today and should I bring an umbrella?"
+</span><span>
+</span><span><i># Tool schema (Responses shape)</i>
+</span><span>get_weather_tool = {
+</span><span style="--n:2"><b>  </b>"type": "function",
+</span><span style="--n:2"><b>  </b>"name": "get_weather",
+</span><span style="--n:2"><b>  </b>"description": "Get weather for a location + date",
+</span><span style="--n:2"><b>  </b>"parameters": {
+</span><span style="--n:4"><b>    </b>"type": "object",
+</span><span style="--n:4"><b>    </b>"properties": {
+</span><span style="--n:6"><b>      </b>"location": {"type": "string"},
+</span><span style="--n:6"><b>      </b>"date": {"type": "string"}
+</span><span style="--n:4"><b>    </b>},
+</span><span style="--n:4"><b>    </b>"required": ["location", "date"]
+</span><span style="--n:2"><b>  </b>}
+</span><span>}
+</span><span>
+</span><span>def get_weather(location: str, date: str) -&gt; dict:
+</span><span style="--n:4"><b>    </b>return {"location": location, "date": date, "temp_c": 15, "condition": "rain"}
+</span><span>
+</span><span><i># 1) Ask model; output function_call Items</i>
+</span><span>resp1 = client.responses.create(
+</span><span style="--n:2"><b>  </b>model="gpt-6.2-sol",  <i># output below is from gpt-5, shut down December 11, 2026</i>
+</span><span style="--n:2"><b>  </b>input=prompt,
+</span><span style="--n:2"><b>  </b>tools=[get_weather_tool],
+</span><span>)
+</span><span>
+</span><span><i># 2) Build next input as an action log: user input + all output items</i>
+</span><span>inputs = [{"role": "user", "content": prompt}]
+</span><span>inputs += resp1.output  <i># typed Items</i>
+</span><span>
+</span><span><i># 3) Execute function calls and append function_call_output Items</i>
+</span><span>for item in resp1.output:
+</span><span style="--n:4"><b>    </b>if item.type == "function_call" and item.name == "get_weather":
+</span><span style="--n:8"><b>        </b>args = json.loads(item.arguments)
+</span><span style="--n:8"><b>        </b>result = get_weather(**args)
+</span><span>
+</span><span style="--n:8"><b>        </b>inputs.append({
+</span><span style="--n:10"><b>          </b>"type": "function_call_output",
+</span><span style="--n:10"><b>          </b>"call_id": item.call_id,
+</span><span style="--n:10"><b>          </b>"output": json.dumps(result),
+</span><span style="--n:8"><b>        </b>})
+</span><span>
+</span><span>print(inputs)
+</span><span><i>"""</i>
+</span><span><i>[</i>
+</span><span style="--n:2"><b>  </b><i>{'role': 'user',</i>
+</span><span style="--n:3"><b>   </b><i>'content': "What's the weather in Paris today and should I bring an umbrella?"},</i>
+</span><span style="--n:2"><b>  </b><i>ResponseReasoningItem(</i>
+</span><span style="--n:4"><b>    </b><i>id='rs_0a7b7198ca38866e00695749c0ece081909f9260133ddc1095',</i>
+</span><span style="--n:4"><b>    </b><i>summary=[],</i>
+</span><span style="--n:4"><b>    </b><i>type='reasoning',</i>
+</span><span style="--n:4"><b>    </b><i>content=None,</i>
+</span><span style="--n:4"><b>    </b><i>encrypted_content=None,</i>
+</span><span style="--n:4"><b>    </b><i>status=None</i>
+</span><span style="--n:2"><b>  </b><i>),</i>
+</span><span style="--n:2"><b>  </b><i>ResponseFunctionToolCall(</i>
+</span><span style="--n:4"><b>    </b><i>arguments='{"location":"Paris","date":"2026-01-02"}',</i>
+</span><span style="--n:4"><b>    </b><i>call_id='call_jztQX482ENTuKXkRLzAliRCF',</i>
+</span><span style="--n:4"><b>    </b><i>name='get_weather',</i>
+</span><span style="--n:4"><b>    </b><i>type='function_call',</i>
+</span><span style="--n:4"><b>    </b><i>id='fc_0a7b7198ca38866e00695749d8cfdc8190b0b303d6f622b075',</i>
+</span><span style="--n:4"><b>    </b><i>status='completed'</i>
+</span><span style="--n:2"><b>  </b><i>),</i>
+</span><span style="--n:2"><b>  </b><i>{</i>
+</span><span style="--n:4"><b>    </b><i>'type': 'function_call_output',</i>
+</span><span style="--n:4"><b>    </b><i>'call_id': 'call_jztQX482ENTuKXkRLzAliRCF',</i>
+</span><span style="--n:4"><b>    </b><i>'output': '{"location": "Paris", "date": "2026-01-02", "temp_c": 15, "condition": "rain"}'</i>
+</span><span style="--n:2"><b>  </b><i>}</i>
+</span><span><i>]</i>
+</span><span><i>"""</i>
+</span><span>
+</span><span><i># 4) Ask model again with tool outputs appended</i>
+</span><span>resp2 = client.responses.create(
+</span><span style="--n:2"><b>  </b>model="gpt-6.2-sol",
+</span><span style="--n:2"><b>  </b>input=inputs,
+</span><span style="--n:2"><b>  </b>tools=[get_weather_tool],
+</span><span>)
+</span><span>
+</span><span>print(resp2.output_text)
+</span><span><i>"""</i>
+</span><span><i>It’s about 15°C and rainy in Paris today. Yes—bring an umbrella (or a rain jacket).</i>
+</span><span><i>"""</i>
+</span></code></pre></div>
+<h3 id="s08-2-chatcompletions-api">8.2 ChatCompletions API</h3>
+<div class="code"><div class="bar"><span>Python</span><button type="button" class="copy js">Copy</button></div><pre><code><span>import json
+</span><span>from openai import OpenAI
+</span><span>
+</span><span>client = OpenAI()
+</span><span>
+</span><span><i># Tool schema (Chat Completions shape)</i>
+</span><span>tools = [{
+</span><span style="--n:2"><b>  </b>"type": "function",
+</span><span style="--n:2"><b>  </b>"function": {
+</span><span style="--n:4"><b>    </b>"name": "get_weather",
+</span><span style="--n:4"><b>    </b>"description": "Get weather for a location + date",
+</span><span style="--n:4"><b>    </b>"parameters": {
+</span><span style="--n:6"><b>      </b>"type": "object",
+</span><span style="--n:6"><b>      </b>"properties": {
+</span><span style="--n:8"><b>        </b>"location": {"type": "string"},
+</span><span style="--n:8"><b>        </b>"date": {"type": "string"}  <i># keep simple</i>
+</span><span style="--n:6"><b>      </b>},
+</span><span style="--n:6"><b>      </b>"required": ["location", "date"]
+</span><span style="--n:4"><b>    </b>}
+</span><span style="--n:2"><b>  </b>}
+</span><span>}]
+</span><span>
+</span><span>def get_weather(location: str, date: str) -&gt; dict:
+</span><span style="--n:4"><b>    </b>return {"location": location, "date": date, "temp_c": 15, "condition": "rain"}
+</span><span>
+</span><span>messages = [
+</span><span style="--n:2"><b>  </b>{"role": "user", "content": "What's the weather in Paris today and should I bring an umbrella?"}
+</span><span>]
+</span><span>
+</span><span><i># 1) Ask model; may return tool_calls</i>
+</span><span>resp1 = client.chat.completions.create(
+</span><span style="--n:2"><b>  </b>model="gpt-4.1-mini",
+</span><span style="--n:2"><b>  </b>messages=messages,
+</span><span style="--n:2"><b>  </b>tools=tools,
+</span><span style="--n:2"><b>  </b>tool_choice="auto"
+</span><span>)
+</span><span>
+</span><span>assistant_msg = resp1.choices[0].message
+</span><span>messages.append(assistant_msg)
+</span><span>
+</span><span><i># 2) Execute tool calls and append tool outputs</i>
+</span><span>if assistant_msg.tool_calls:
+</span><span style="--n:4"><b>    </b>for tc in assistant_msg.tool_calls:
+</span><span style="--n:8"><b>        </b>args = json.loads(tc.function.arguments)
+</span><span style="--n:8"><b>        </b>result = get_weather(**args)
+</span><span>
+</span><span style="--n:8"><b>        </b>messages.append({
+</span><span style="--n:10"><b>          </b>"role": "tool",
+</span><span style="--n:10"><b>          </b>"tool_call_id": tc.id,
+</span><span style="--n:10"><b>          </b>"content": json.dumps(result)
+</span><span style="--n:8"><b>        </b>})
+</span><span>
+</span><span><i># 3) Ask model again; now it can answer using tool output</i>
+</span><span>resp2 = client.chat.completions.create(
+</span><span style="--n:2"><b>  </b>model="gpt-4.1-mini",
+</span><span style="--n:2"><b>  </b>messages=messages
+</span><span>)
+</span><span>
+</span><span>print(messages)
+</span><span><i>"""</i>
+</span><span><i>[</i>
+</span><span style="--n:2"><b>  </b><i>{</i>
+</span><span style="--n:4"><b>    </b><i>'role': 'user',</i>
+</span><span style="--n:4"><b>    </b><i>'content': "What's the weather in Paris today and should I bring an umbrella?"</i>
+</span><span style="--n:2"><b>  </b><i>},</i>
+</span><span style="--n:2"><b>  </b><i>ChatCompletionMessage(</i>
+</span><span style="--n:4"><b>    </b><i>content=None,</i>
+</span><span style="--n:4"><b>    </b><i>refusal=None,</i>
+</span><span style="--n:4"><b>    </b><i>role='assistant',</i>
+</span><span style="--n:4"><b>    </b><i>annotations=[],</i>
+</span><span style="--n:4"><b>    </b><i>audio=None,</i>
+</span><span style="--n:4"><b>    </b><i>function_call=None,</i>
+</span><span style="--n:4"><b>    </b><i>tool_calls=[</i>
+</span><span style="--n:6"><b>      </b><i>ChatCompletionMessageFunctionToolCall(</i>
+</span><span style="--n:8"><b>        </b><i>id='call_ImGa7bWcxYZVh9DLPe41vz4X',</i>
+</span><span style="--n:8"><b>        </b><i>function=Function(</i>
+</span><span style="--n:10"><b>          </b><i>arguments='{"location":"Paris","date":"2024-04-27"}',</i>
+</span><span style="--n:10"><b>          </b><i>name='get_weather'</i>
+</span><span style="--n:8"><b>        </b><i>),</i>
+</span><span style="--n:8"><b>        </b><i>type='function'</i>
+</span><span style="--n:6"><b>      </b><i>)</i>
+</span><span style="--n:4"><b>    </b><i>]</i>
+</span><span style="--n:2"><b>  </b><i>),</i>
+</span><span style="--n:2"><b>  </b><i>{</i>
+</span><span style="--n:4"><b>    </b><i>'role': 'tool',</i>
+</span><span style="--n:4"><b>    </b><i>'tool_call_id': 'call_ImGa7bWcxYZVh9DLPe41vz4X',</i>
+</span><span style="--n:4"><b>    </b><i>'content': '{"location": "Paris", "date": "2024-04-27", "temp_c": 15, "condition": "rain"}'</i>
+</span><span style="--n:2"><b>  </b><i>}</i>
+</span><span><i>]</i>
+</span><span><i>"""</i>
+</span><span>
+</span><span>print(resp2.choices[0].message.content)
+</span><span><i>"""</i>
+</span><span><i>Today's weather in Paris is rainy with a temperature around 15°C. Yes, you should definitely bring an umbrella!</i>
+</span><span><i>"""</i>
+</span></code></pre></div>
+<h2 id="s09-case-study-2">9. Case study 2 — Customer service agent: handoffs, state, and tracing</h2>
+<p>This demo is the <strong>customer-support archetype</strong> <a class="cite" href="#ref-13" id="cite-13">[13]</a> from <a href="#s07-multi-agent-architectures">Multi-agent architectures</a>: a lightweight <strong>Triage Agent</strong> routes the request, then <strong>hands off control</strong> to a specialist (<strong>Seat Booking Agent</strong>) that gathers missing info and calls a tool. It’s also a concrete example of <strong><a href="#s04-conversation-state">Conversation state</a></strong>: multiple turns share one thread, and the system’s behavior is visible as a run log.</p>
+<h3 id="s09-1-what-it-demonstrates">9.1 What it demonstrates</h3>
+<ul><li><strong>Router/Triage → Handoff:</strong> triage decides <em>who</em> should handle the request, then transfers control.</li>
+<li><strong>State across turns:</strong> the seat agent collects <code>CONF123</code> then <code>12A</code> over multiple user messages.</li>
+<li><strong>Tool execution boundary:</strong> the model proposes a tool call; the runtime executes it and returns the tool output.</li>
+<li><strong>Production debugging:</strong> every step is inspectable in <strong>Tracing</strong>.</li>
+</ul>
+<h3 id="s09-2-run-it-locally">9.2 Run it locally</h3>
+<div class="code"><div class="bar"><span>Shell</span><button type="button" class="copy js">Copy</button></div><pre><code><span>git clone https://github.com/openai/openai-agents-python.git
+</span><span>cd openai-agents-python
+</span><span>
+</span><span><i># macOS: easiest install</i>
+</span><span>brew install uv
+</span><span>
+</span><span><i># run the example (uv can manage the env for you)</i>
+</span><span>uv run python examples/customer_service/main.py
+</span></code></pre></div>
+<h3 id="s09-3-what-youll-see">9.3 What you’ll see (real transcript)</h3>
+<div class="code out"><div class="bar"><span>Transcript</span></div><pre><code><span>Enter your message: I want to change my seat
+</span><span>
+</span><span>Triage Agent: Skipping item: HandoffCallItem
+</span><span>Handed off from Triage Agent to Seat Booking Agent
+</span><span>Seat Booking Agent: I can help you with changing your seat. To get started, could you please provide your flight confirmation number?
+</span><span>
+</span><span>Enter your message: CONF123
+</span><span>Seat Booking Agent: Thank you! What seat number would you like to change to?
+</span><span>
+</span><span>Enter your message: 12A
+</span><span>Seat Booking Agent: Calling a tool
+</span><span>Seat Booking Agent: Tool call output: Updated seat to 12A for confirmation number CONF123
+</span><span>Seat Booking Agent: Your seat has been changed to 12A. If you need any further assistance or have additional requests, please let me know!
+</span><span>
+</span><span>Enter your message: no
+</span><span>Seat Booking Agent: Great! Your seat change is all set. Have a wonderful flight!
+</span></code></pre></div>
+<h3 id="s09-4-inspect-tracing">9.4 Inspect the run in Tracing</h3>
+<p>In this example, tracing is enabled by default in the SDK flow being demonstrated, though exact availability and export behavior can depend on environment and org settings. You can review <strong>handoffs, tool calls, and timing</strong> end-to-end in the dashboard: <a href="https://platform.openai.com/traces">platform.openai.com/traces</a></p>
+<figure class="fig"><a href="/Agent/The%20Agent%20Loop%20Explained%20How%20Modern%20LLM%20Apps%20Orche/image%201.png"><img src="/Agent/The%20Agent%20Loop%20Explained%20How%20Modern%20LLM%20Apps%20Orche/image%201.png" width="3718" height="660" alt="OpenAI Traces dashboard showing customer service runs" loading="lazy"></a><figcaption>OpenAI Traces dashboard showing customer service runs with handoffs/tool counts</figcaption></figure>
+<h2 id="s10-case-study-3">10. Case study 3 — Coding agent: terminal, verification, and sandboxing</h2>
+<p>Coding agents are the clearest “high-agency” example because they combine <strong>verifiable signals</strong> with a rich action environment: repository structure, filesystem access, shell commands, tests, diffs, and deterministic runtime checks. A good coding agent (Cursor / Claude Code today) can <strong>navigate a repo</strong>, <strong>edit files</strong>, <strong>run commands/tests</strong>, inspect diffs, and iterate until verification passes.</p>
+<p>The architecture is still prompt + model + tools. The step-change is that the tool set includes a <strong>universal actuator (shell + filesystem)</strong>, so the agent can <strong>fetch context on demand</strong> and <strong>produce verifiable evidence</strong> by running commands.</p>
+<blockquote><p>The step-change from autocomplete-style assistance to agentic coding happens when the system can <strong>retrieve context on demand</strong>, <strong>take bounded actions</strong>, and <strong>validate outcomes with evidence</strong> such as builds, tests, execution traces, or diffs.</p>
+</blockquote>
+<h3 id="s10-1-code-review-agent">10.1 The code review agent</h3>
+<p>We’ll use the Claude Agent SDK example (<code>examples/agents.py</code>) <a class="cite" href="#ref-14" id="cite-14">[14]</a>, which defines <strong>specialist sub-agents</strong> with tight tool allowlists:</p>
+<ul><li><code>code-reviewer</code>: tools <code>["Read", "Grep"]</code></li>
+</ul>
+<div class="code"><div class="bar"><span>Python</span><button type="button" class="copy js">Copy</button></div><pre><code><span>options = ClaudeAgentOptions(
+</span><span style="--n:4"><b>    </b>agents={
+</span><span style="--n:8"><b>        </b>"code-reviewer": AgentDefinition(
+</span><span style="--n:12"><b>            </b>description="Reviews code for best practices and potential issues",
+</span><span style="--n:12"><b>            </b>prompt=(
+</span><span style="--n:16"><b>                </b>"You are a code reviewer. Analyze code for bugs, performance issues, "
+</span><span style="--n:16"><b>                </b>"security vulnerabilities, and adherence to best practices. "
+</span><span style="--n:16"><b>                </b>"Provide constructive feedback."
+</span><span style="--n:12"><b>            </b>),
+</span><span style="--n:12"><b>            </b>tools=["Read", "Grep"],
+</span><span style="--n:12"><b>            </b>model="sonnet",
+</span><span style="--n:8"><b>        </b>),
+</span><span style="--n:4"><b>    </b>},
+</span><span>)
+</span><span>
+</span><span>async for message in query(
+</span><span style="--n:4"><b>    </b>prompt="Use the code-reviewer agent to review the code in src/claude_agent_sdk/types.py",
+</span><span style="--n:4"><b>    </b>options=options,
+</span><span>):
+</span><span style="--n:4"><b>    </b>...
+</span></code></pre></div>
+<h3 id="s10-2-sandboxing-and-verification">10.2 Sandboxing and verification</h3>
+<p>Once an agent can <strong>Write</strong> and <strong>Bash</strong>, production deployments need two distinct layers:</p>
+<p><strong>1. Safety gates (policy + sandboxing)</strong><br>A deterministic layer that enforces what's allowed <em>before</em> execution: path redirection, command allowlists, deny rules. This sits between the model's proposed action and actual execution.</p>
+<p><strong>2. Verification (agent-driven)</strong></p>
+<p>The agent uses terminal tools to check its own work: run tests, inspect outputs, compare diffs. This feedback loop lets the agent iterate toward correctness rather than emit code and stop.</p>
+<p>In <code>examples/tool_permission_callback.py</code> <a class="cite" href="#ref-15" id="cite-15">[15]</a>, the run log shows both layers in action:</p>
+<table class="text"><thead><tr><th scope=col>Step</th><th scope=col>Layer</th><th scope=col>What happened</th></tr></thead><tbody>
+<tr><td>Agent attempts <code>Write</code> to <code>/Users/user_name/hello.py</code></td><td>Safety gate</td><td>Redirected → <code>./safe_output/hello.py</code></td></tr>
+<tr><td>Agent runs <code>python3 hello.py</code></td><td>Safety gate</td><td>Allowed (matches bash allowlist)</td></tr>
+<tr><td>Agent re-runs from safe path, checks output</td><td>Verification</td><td>Agent confirms script works</td></tr>
+</tbody></table>
+<p>In practice, you want both <strong>Deterministic policy</strong> which controls what <em>can</em> happen and <strong>agent-driven verification</strong> that confirms what <em>did</em> happen worked</p>
+<div class="code out"><div class="bar"><span>Transcript</span></div><pre><code><span>💬 Claude: Now let me create the hello world Python script:
+</span><span>
+</span><span>🔧 Tool Permission Request: Write
+</span><span style="--n:3"><b>   </b>Input: {
+</span><span style="--n:2"><b>  </b>"file_path": "/Users/user_name/hello.py",
+</span><span style="--n:2"><b>  </b>"content": "#!/usr/bin/env python3\n\nprint(\"Hello, World!\")\n"
+</span><span>}
+</span><span style="--n:3"><b>   </b>⚠️  Redirecting write from /Users/user_name/hello.py to ./safe_output/hello.py
+</span><span>
+</span><span>💬 Claude: Now let me run the script to test it:
+</span><span>
+</span><span>🔧 Tool Permission Request: Bash
+</span><span style="--n:3"><b>   </b>Input: {
+</span><span style="--n:2"><b>  </b>"command": "python3 hello.py",
+</span><span style="--n:2"><b>  </b>"description": "Run the hello world script"
+</span><span>}
+</span><span style="--n:3"><b>   </b>✅ Allowing bash command: python3 hello.py
+</span><span>
+</span><span>💬 Claude: Let me check where the file was actually created and run it from there:
+</span><span>
+</span><span>🔧 Tool Permission Request: Bash
+</span><span style="--n:3"><b>   </b>Input: {
+</span><span style="--n:2"><b>  </b>"command": "python3 ./safe_output/hello.py",
+</span><span style="--n:2"><b>  </b>"description": "Run hello.py from safe_output"
+</span><span>}
+</span><span style="--n:3"><b>   </b>✅ Allowing bash command: python3 ./safe_output/hello.py
+</span><span>
+</span><span>💬 Claude: Perfect! All tasks completed successfully:
+</span></code></pre></div>
+<h3 id="s10-3-run-examples">10.3 Run the examples (commands)</h3>
+<div class="code"><div class="bar"><span>Shell</span><button type="button" class="copy js">Copy</button></div><pre><code><span>git clone https://github.com/anthropics/claude-agent-sdk-python.git
+</span><span>cd claude-agent-sdk-python
+</span><span>
+</span><span>python3 -m venv .venv
+</span><span>source .venv/bin/activate
+</span><span>
+</span><span>python -m pip install -U pip
+</span><span>python -m pip install -e ".[dev]"
+</span><span>
+</span><span>python -c "import claude_agent_sdk; print('claude-agent-sdk', claude_agent_sdk.__version__)"
+</span><span>
+</span><span><i># Ensure the Claude Code CLI exists (download step may require network + auth)</i>
+</span><span>command -v claude &gt;/dev/null || python scripts/download_cli.py
+</span><span>
+</span><span><i># Demos</i>
+</span><span>python examples/quick_start.py
+</span><span>python examples/tool_permission_callback.py
+</span><span>
+</span><span><i># Sub-agent examples (forces imports from ./src)</i>
+</span><span>PYTHONPATH="$(pwd)/src" ./.venv/bin/python examples/agents.py
+</span></code></pre></div>
+<h2 id="s11-appendix-1">11. Appendix 1 — Two approaches to function calling (native vs prompted)</h2>
+<p>The <strong>two approaches to function calling</strong> look like this:</p>
+<p><strong>(1) Native tool calling.</strong> Models like <strong>GPT-4, Claude 3.x, and Gemini</strong> are generally fine-tuned / RLHF’d to emit tool calls in the API’s <strong>structured field</strong> (i.e., the model directly returns a tool call object with a tool name + JSON args).</p>
+<p><strong>(2) Prompted tool calling.</strong> For some models that aren’t reliably trained on tool-call trajectories (e.g., <strong>DeepSeek R1</strong>), you can still make tools work—but you often need to <strong>instruct the model to emit a tool-call DSL</strong> (XML/JSON-like), and then your runtime parses and executes it. Think something like:</p>
+<div class="code"><div class="bar"><span>XML</span><button type="button" class="copy js">Copy</button></div><pre><code><span>&lt;read_file&gt;
+</span><span style="--n:2"><b>  </b>&lt;path&gt;src/main.js&lt;/path&gt;
+</span><span>&lt;/read_file&gt;
+</span></code></pre></div>
+<p>Either way, the key invariant from <a href="#s01-first-principles">First principles</a> still holds: <strong>the runtime executes tools and feeds results back</strong>—the model is only producing a structured request.</p>
+<h3 id="s11-1-tool-schema-overload">11.1 Where it breaks first: tool schema overload</h3>
+<p>If you choose the “prompted tool calling” route, you typically end up stuffing <em>all</em> tool definitions (names, parameters, descriptions) into the system prompt so the model can produce valid calls.</p>
+<p>This is the <strong>context overload</strong> issue people hit in early versions of coding agents (Claude Code is a good example): once you have 20+ tools (or worse, hundreds), you burn tokens on tool schemas, and tool selection starts to degrade.</p>
+<p>So how do we deal with it? That’s exactly what we’ll answer in <a href="#s06-scaling-up">section 6</a> (tool overload + routing + “tool search” / tool catalog retrieval).</p>
+<h2 id="s12-references">12. References</h2>
+<ol class="refs"><li id="ref-1">OpenAI. <a href="https://platform.openai.com/docs/guides/function-calling">Function Calling Guide</a>. <span class="back">back to text <a href="#cite-1" aria-label="Reference 1, back to mention 1">1</a> <a href="#cite-1-2" aria-label="Reference 1, back to mention 2">2</a></span></li>
+<li id="ref-2">Shunyu Yao et al. <a href="https://arxiv.org/pdf/2210.03629">ReAct Paper</a>. <span class="back"><a href="#cite-2" aria-label="Reference 2, back to the text">back to text</a></span></li>
+<li id="ref-3">LlamaIndex. <a href="https://developers.llamaindex.ai/python/examples/agent/react_agent/">ReAct Agent</a>. <span class="back"><a href="#cite-3" aria-label="Reference 3, back to the text">back to text</a></span></li>
+<li id="ref-4">OpenAI. <a href="https://platform.openai.com/docs/guides/conversation-state">Conversation State Guide</a>. <span class="back"><a href="#cite-4" aria-label="Reference 4, back to the text">back to text</a></span></li>
+<li id="ref-5">OpenAI. <a href="https://cookbook.openai.com/examples/mcp/mcp_tool_guide">MCP Tool Guide</a>. <span class="back"><a href="#cite-5" aria-label="Reference 5, back to the text">back to text</a></span></li>
+<li id="ref-6">Anthropic. <a href="https://www.anthropic.com/engineering/advanced-tool-use">Advanced Tool Use</a>. <span class="back">back to text <a href="#cite-6" aria-label="Reference 6, back to mention 1">1</a> <a href="#cite-6-2" aria-label="Reference 6, back to mention 2">2</a></span></li>
+<li id="ref-7">Anthropic. <a href="https://code.claude.com/docs/en/sub-agents">Claude Sub-Agents Docs</a>. <span class="back"><a href="#cite-7" aria-label="Reference 7, back to the text">back to text</a></span></li>
+<li id="ref-8">OpenAI. <a href="https://cdn.openai.com/business-guides-and-resources/a-practical-guide-to-building-agents.pdf">Agents Practical Guide</a>. <span class="back">back to text <a href="#cite-8" aria-label="Reference 8, back to mention 1">1</a> <a href="#cite-8-2" aria-label="Reference 8, back to mention 2">2</a> <a href="#cite-8-3" aria-label="Reference 8, back to mention 3">3</a></span></li>
+<li id="ref-9">Temporal. <a href="https://temporal.io/blog/of-course-you-can-build-dynamic-ai-agents-with-temporal">Dynamic AI Agents</a>. <span class="back">back to text <a href="#cite-9" aria-label="Reference 9, back to mention 1">1</a> <a href="#cite-9-2" aria-label="Reference 9, back to mention 2">2</a></span></li>
+<li id="ref-10">OpenAI. <a href="https://platform.openai.com/docs/guides/structured-outputs?example=moderation">Structured Outputs Guide</a>. <span class="back"><a href="#cite-10" aria-label="Reference 10, back to the text">back to text</a></span></li>
+<li id="ref-11">OpenAI. <a href="https://github.com/openai/openai-agents-python/blob/main/src/agents/agent.py">Agents SDK Agent</a>. <span class="back"><a href="#cite-11" aria-label="Reference 11, back to the text">back to text</a></span></li>
+<li id="ref-12">OpenAI. <a href="https://github.com/openai/openai-agents-python/blob/main/src/agents/run.py">Agents SDK Runner</a>. <span class="back"><a href="#cite-12" aria-label="Reference 12, back to the text">back to text</a></span></li>
+<li id="ref-13">OpenAI. <a href="https://github.com/openai/openai-agents-python/blob/main/examples/customer_service/main.py">Agents SDK Customer Service</a>. <span class="back"><a href="#cite-13" aria-label="Reference 13, back to the text">back to text</a></span></li>
+<li id="ref-14">Anthropic. <a href="https://github.com/anthropics/claude-agent-sdk-python/blob/main/examples/agents.py">Claude Agent SDK Examples</a>. <span class="back"><a href="#cite-14" aria-label="Reference 14, back to the text">back to text</a></span></li>
+<li id="ref-15">Anthropic. <a href="https://github.com/anthropics/claude-agent-sdk-python/blob/main/examples/tool_permission_callback.py">Claude Tool Permission Callback</a>. <span class="back"><a href="#cite-15" aria-label="Reference 15, back to the text">back to text</a></span></li>
+<li id="ref-16">OpenAI. <a href="https://github.com/openai/codex/blob/cf515142b0cb8024a82314686a34d43f03b1ea4d/codex-rs/core/src/codex.rs#L2417C1-L2446C14">Codex Tool Call Loop</a>. <span class="back">back to text <a href="#cite-16" aria-label="Reference 16, back to mention 1">1</a> <a href="#cite-16-2" aria-label="Reference 16, back to mention 2">2</a></span></li>
+<li id="ref-17">OpenAI. <a href="https://github.com/openai/codex/blob/cf515142b0cb8024a82314686a34d43f03b1ea4d/codex-rs/core/prompt.md">Codex System Prompt</a>. <span class="back">back to text <a href="#cite-17" aria-label="Reference 17, back to mention 1">1</a> <a href="#cite-17-2" aria-label="Reference 17, back to mention 2">2</a></span></li>
+<li id="ref-18">Jason Wei et al. <a href="https://arxiv.org/pdf/2201.11903">Chain-of-Thought Prompting Elicits Reasoning in Large Language Models</a>. <span class="back"><a href="#cite-18" aria-label="Reference 18, back to the text">back to text</a></span></li>
+<li id="ref-19">Anthropic. <a href="https://www.anthropic.com/engineering/multi-agent-research-system">Multi-Agent Research System</a>. <span class="back"><a href="#cite-19" aria-label="Reference 19, back to the text">back to text</a></span></li>
+<li id="ref-20">Manus. <a href="https://manus.im/blog/Context-Engineering-for-AI-Agents-Lessons-from-Building-Manus">Context Engineering for AI Agents</a>. <span class="back">back to text <a href="#cite-20" aria-label="Reference 20, back to mention 1">1</a> <a href="#cite-20-2" aria-label="Reference 20, back to mention 2">2</a></span></li>
+<li id="ref-21">Cursor. <a href="https://cursor.com/blog/dynamic-context-discovery">Dynamic Context Discovery</a>. <span class="back"><a href="#cite-21" aria-label="Reference 21, back to the text">back to text</a></span></li>
+<li id="ref-22">OpenCode. <a href="https://github.com/anomalyco/opencode/blob/b4af8a65ec6bb27cd8a3dfa84d1b457c4d1ee42d/packages/opencode/src/session/system.ts">System Prompt (system.ts)</a>. <span class="back"><a href="#cite-22" aria-label="Reference 22, back to the text">back to text</a></span></li>
+<li id="ref-23">OpenCode. <a href="https://github.com/anomalyco/opencode/blob/b4af8a65ec6bb27cd8a3dfa84d1b457c4d1ee42d/packages/opencode/src/tool/task.ts">Session inheritance (task.ts)</a>. <span class="back"><a href="#cite-23" aria-label="Reference 23, back to the text">back to text</a></span></li>
+<li id="ref-24">OpenCode. <a href="https://github.com/anomalyco/opencode/blob/b4af8a65ec6bb27cd8a3dfa84d1b457c4d1ee42d/packages/opencode/src/session/prompt.ts">Tool Call Session (prompt.ts)</a>. <span class="back"><a href="#cite-24" aria-label="Reference 24, back to the text">back to text</a></span></li>
+<li id="ref-25">OpenAI. <a href="https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/orchestrator.rs">Codex Orchestrator (orchestrator.rs)</a>. <span class="back"><a href="#cite-25" aria-label="Reference 25, back to the text">back to text</a></span></li>
+<li id="ref-26">Anthropic. <a href="https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching">Prompt Caching</a>. <span class="back"><a href="#cite-26" aria-label="Reference 26, back to the text">back to text</a></span></li>
+</ol>
+{% endraw %}
