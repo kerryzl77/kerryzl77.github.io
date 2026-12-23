@@ -1,5 +1,0 @@
-<nav class="site-nav" aria-label="Main">
-  {% if page.url == '/' %}<span aria-current="page">{{ page.title }}</span>{% else %}<a class="site-nav__name" href="{{ '/' | relative_url }}">{{ site.title }}</a>{% endif %}
-  {% for link in site.data.navigation.main %}<a href="{{ link.url | relative_url }}"{% if page.url == link.url %} aria-current="page"{% elsif page.writing and link.url == '/year-archive/' %} aria-current="true"{% endif %}>{{ link.title }}</a>{% endfor %}
-  <button type="button" data-theme-toggle aria-label="Toggle color theme"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.25a6.75 6.75 0 0 1 0 13.5z" fill="currentColor"/></svg></button>
-</nav>

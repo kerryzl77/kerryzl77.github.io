@@ -3,20 +3,16 @@ layout: essay
 title: "Multi-agent systems: How models and harnesses evolve together"
 date: 2026-09-03
 modified: 2026-10-01
+last_modified_at: 2026-12-22
 permalink: /multi-agent-routing/
-author_profile: false
-writing: true
-read_time: true
-comments: false
-share: false
 excerpt: "How agents divide work, share context, and communicate—and how these designs change as models improve."
+minutes: 17
+share_image: share-multi-agent.png
 tags:
   - AI agents
   - multi-agent systems
   - orchestration
 ---
-
-{% include essay-toc.html %}
 
 “Multi-agent” can mean very different things. A billing agent handing a customer over to a refund agent is one version [\[1\]](#ref-1). A group of agents working in parallel on a code change or a research question is another [\[2\]](#ref-2). And then there are teams with more persistent roles—a product manager, an engineer, a designer—each carrying its own context and responsibilities [\[3\]](#ref-3).
 
@@ -40,15 +36,15 @@ Trajectories generated inside a harness can then become training material. [\[1
 
 Training models to explore solutions and learn from feedback changes what we can leave for them to decide. Rather than prescribe every step, the harness can provide an objective, tools, constraints, and feedback, while the model chooses and revises its approach. Loops and goals support this arrangement by keeping work moving toward an objective across attempts. [\[20\]](#ref-20) [\[21\]](#ref-21)
 
-This idea culminates in Karpathy’s auto-research, where the objective is to improve a language model’s validation performance. The agent change the model architecture, hyper-parameters, and training code, and run experiments within the training budget. [\[22\]](#ref-22) RLVR trains models to explore solutions using verifiable feedback, while the harness evolves to provide the tools, runtime, and tests that support this way of working. The harness defines what success means and how to measure it; the model decides how to get there.
+This idea culminates in Karpathy’s autoresearch, where the objective is to improve a language model’s validation performance. The agent changes the model architecture, hyper-parameters, and training code, and runs experiments within the training budget. [\[22\]](#ref-22) RLVR trains models to explore solutions using verifiable feedback, while the harness evolves to provide the tools, runtime, and tests that support this way of working. The harness defines what success means and how to measure it; the model decides how to get there.
 
 If one agent can keep working toward a goal, why do we still need multiple agents? In a coding project, tracing a failing test and checking an API contract can happen in parallel, while validating a code change depends on the implementation being ready. A recent paper found that multiple agents improved performance on financial research such as merger analysis, with separate agents examining regulatory news, company filings, and operational impact, but performed worse on Minecraft crafting tasks, where each action changes the materials available for the next. [\[24\]](#ref-24) [\[25\]](#ref-25) A project can contain both kinds of work. The plans and workflows described earlier encoded our judgment about how to divide it. As models become more capable, how much of that judgment should we leave to them?
 
 ## How agents coordinate
 
-As we discussed earlier, long-running agents need to delegate focused work without losing track of the larger objective. Delegation begins with deciding what another agent needs to know. In a fixed workflow, we specify what passes from one step to the next; with subagents, the main agent can make that choice. For example, when creating a subagent in Codex, the main agent passes its assignment through `message`. The `fork_turns` parameter controls how much of the parent’s conversation history the child inherits: all of it, the most recent turns, or none. [\[27\]](#ref-27) The subagent has its own conversational context, while a shared filesystem lets the agents exchange files and work on the same project. The main agent can wait for the result before continuing, or keep working while the subagent runs in the background. Claude Code supports foreground and background execution, depending on the session configuration; Codex separates spawning from waiting. [\[28\]](#ref-28) [\[29\]](#ref-29) This brings decisions we previously encoded in a harness into the agent’s own work: what to delegate, what context to pass, and when to wait.
+As we discussed earlier, long-running agents need to delegate focused work without losing track of the larger objective. Delegation begins with deciding what another agent needs to know. In a fixed workflow, we specify what passes from one step to the next; with subagents, the main agent can make that choice. For example, when creating a subagent in Codex, the main agent passes its assignment through `message`. The `fork_turns` parameter controls how much of the parent’s conversation history the child inherits: all of it or none. [\[27\]](#ref-27) The subagent has its own conversational context, while a shared filesystem lets the agents exchange files and work on the same project. The main agent can wait for the result before continuing, or keep working while the subagent runs in the background. Claude Code supports foreground and background execution, depending on the session configuration; Codex separates spawning from waiting. [\[28\]](#ref-28) [\[29\]](#ref-29) This brings decisions we previously encoded in a harness into the agent’s own work: what to delegate, what context to pass, and when to wait.
 
-Once agents are working, they need a shared record of tasks, ownership, and progress. Claude Code provides `TaskCreate`, `TaskGet`, `TaskList`, and `TaskUpdate` for this purpose. [\[30\]](#ref-30) [\[31\]](#ref-31) Coordinating access to that record introduces familiar distributed-systems problems. Cursor encountered locking and ownership problems when agents claimed shared work, then moved toward planners that assigned tasks to workers. [\[32\]](#ref-32) Anthropic’s compiler experiment used Git-synchronized lock files to claim tasks, without a central orchestrator or separate messaging mechanism. Tests checked results, while files preserved progress across sessions. [\[33\]](#ref-33) These designs give agents a common way to see what needs doing and who is responsible.
+Once agents are working, they need a shared record of tasks, ownership, and progress. Claude Code provides `TaskCreate`, `TaskGet`, `TaskList`, and `TaskUpdate` for this purpose, by default only on Claude Opus 4.7, Sonnet 4.6, Haiku 4.5, and earlier models; on newer models, most sessions have to opt in. [\[30\]](#ref-30) [\[31\]](#ref-31) Coordinating access to that record introduces familiar distributed-systems problems. Cursor encountered locking and ownership problems when agents claimed shared work, then moved toward planners that assigned tasks to workers. [\[32\]](#ref-32) Anthropic’s compiler experiment used Git-synchronized lock files to claim tasks, without a central orchestrator or separate messaging mechanism. Tests checked results, while files preserved progress across sessions. [\[33\]](#ref-33) These designs give agents a common way to see what needs doing and who is responsible.
 
 As models and harnesses evolve together, how much coordination should we leave to the model? My take is that we can prescribe less of the job list in advance and let agents discuss findings, react to changes, and revise assignments as they work. In Claude Code, subagents can use `SendMessage`, while background results return through completion notifications; teammates can also message one another. [\[28\]](#ref-28) [\[31\]](#ref-31) Codex’s multi-agent V2 lets the main agent inspect a child’s state, send new instructions, interrupt its work, or start another turn. The distinction between `send_message` and `followup_task` matters: a message alone does not restart an idle agent, while a follow-up does. The parent can use `wait_agent` to wait for progress messages, automatic completion notifications, user steering, or a timeout. [\[34\]](#ref-34) The harness provides the tools, while the model decides whom to contact, when to intervene, and how to move the project forward.
 
@@ -56,7 +52,7 @@ As models and harnesses evolve together, how much coordination should we leave t
 
 | Tool | What the main agent uses it for |
 | --- | --- |
-| `spawn_agent` | Start a child with an assignment and selected conversation history. |
+| `spawn_agent` | Start a child with an assignment and all or none of the conversation history. |
 | `list_agents` | Discover agents and inspect their current state. |
 | `send_message` | Send information or direction; does not start a new turn for an idle agent. |
 | `followup_task` | Send further work; starts a new turn if the agent is idle. |
@@ -67,10 +63,10 @@ As models and harnesses evolve together, how much coordination should we leave t
 
 The agent can also write the workflow itself. In Claude Code’s dynamic workflows, Claude writes JavaScript that coordinates subagents; the script holds the branches, loops, and intermediate results. Several research tasks can run in parallel, their results can feed into a review stage, and the script can repeat a step when a check fails. [\[35\]](#ref-35) Codex’s code mode likewise lets the model compose eligible tool calls in a program, with nested calls dispatched through the harness’s tool runtime. [\[36\]](#ref-36)
 
-An outer `functions.exec` program can invoke `node_repl.js`, where the agent runs JavaScript against browser and desktop SDKs. Within that persistent Node runtime, it can open several tabs, search them in parallel, collect results, and execute dependent actions in sequence. Variables and application handles remain available between calls, while selected text and screenshots return to the model for further decisions. This connects workflow construction with application control: the agent writes both the orchestration and the browser operations within it. OpenAI’s computer-use documentation also describes grouping application actions into code with loops and conditional logic. [\[37\]](#ref-37)
+An outer `functions.exec` program can invoke `node_repl.js`, where the agent runs JavaScript against browser and desktop SDKs. [\[44\]](#ref-44) Within that persistent Node runtime, it can open several tabs, search them in parallel, collect results, and execute dependent actions in sequence. Variables and application handles remain available between calls, while selected text and screenshots return to the model for further decisions. This connects workflow construction with application control: the agent writes both the orchestration and the browser operations within it. OpenAI’s computer-use documentation also describes grouping application actions into code with loops and conditional logic. [\[37\]](#ref-37)
 
-<figure class="original-figure">
-<a href="{{ "/assets/images/multi-agent/computer-control-original.png" | relative_url }}" target="_blank" rel="noopener"><img src="{{ "/assets/images/multi-agent/computer-control-original.png" | relative_url }}" alt="How Codex controls the computer"></a>
+<figure class="fig tall">
+<a href="/assets/images/multi-agent/computer-control-original.png"><img src="/assets/images/multi-agent/computer-control-original.png" width="1024" height="1536" alt="How Codex controls the computer" loading="lazy"></a>
 </figure>
 
 ## What’s next? A higher level abstraction
@@ -101,7 +97,7 @@ Per-user Linux VM                       Per-user Linux VM (microVM)
 
 ```
 
-Grok Bot gives each user a persistent VM shared by their Bots. [\[41\]](#ref-41) Each Bot has separate desktop and browser processes within the shared Linux environment. They can work on different pages while accessing the same filesystem and shared website logins. Browser state is divided more selectively: profile directories and local storage are separate, while cookie and login storage are shared. Each Bot can maintain its own conversation and task context without rebuilding the working environment or signing into every service again.
+Grok Bot gives each user a persistent VM shared by their Bots. [\[41\]](#ref-41) Each Bot has its own screen within the shared Linux environment. They can work on different pages while accessing the same filesystem and shared website logins. Browser cookies and signed-in sessions are shared. [\[43\]](#ref-43) Each Bot can maintain its own conversation and task context without rebuilding the working environment or signing into every service again.
 
 Muse runs its Hatch harness, workspace, and agent-executed programs inside a Linux container, with credential storage, permission checks, and privileged connector workers outside it. Browser use is exposed as a delegated task: the calling agent passes a browsing objective to a specialist worker, which handles page interactions through a controlled browser service. Delegation does not require passing the stored credentials into the worker’s context; the protected services can supply them when needed. [\[42\]](#ref-42)
 
@@ -152,7 +148,7 @@ Subagents are unsexy: the basic design looks much like it did six months ago. Ye
 24. <span id="ref-24"></span>Yubin Kim et al. [Towards a Science of Scaling Agent Systems](https://arxiv.org/html/2512.08296v2).
 25. <span id="ref-25"></span>Gautier Dagan, Frank Keller, and Alex Lascarides. [Plancraft: an evaluation dataset for planning with LLM agents](https://arxiv.org/abs/2412.21033).
 26. <span id="ref-26"></span>Dwarkesh Patel, John Schulman, Beren Millidge, and Charlie O’Neill. [AI researchers debate how close we are to recursive self-improvement](https://www.dwarkesh.com/p/john-beren-charlie).
-27. <span id="ref-27"></span>OpenAI. [Codex source: spawn assignment and conversation-history parameters](https://github.com/openai/codex/blob/322d5b96cfa5c8fd52bd83ecfdb79cd9b330205f/codex-rs/core/src/tools/handlers/multi_agents_spec.rs#L631).
+27. <span id="ref-27"></span>OpenAI. [Codex source: spawn assignment and conversation-history parameters](https://github.com/openai/codex/blob/6221a217e2b24701ecbf05a239e4ca899ae3a359/codex-rs/core/src/tools/handlers/multi_agents_spec.rs#L665).
 28. <span id="ref-28"></span>Anthropic. [Create custom subagents](https://code.claude.com/docs/en/sub-agents).
 29. <span id="ref-29"></span>OpenAI. [Codex source: multi-agent V2 spawn implementation](https://github.com/openai/codex/blob/322d5b96cfa5c8fd52bd83ecfdb79cd9b330205f/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs#L104).
 30. <span id="ref-30"></span>Anthropic. [Track todos](https://code.claude.com/docs/en/agent-sdk/todo-tracking).
@@ -168,4 +164,6 @@ Subagents are unsexy: the basic design looks much like it did six months ago. Ye
 40. <span id="ref-40"></span>Anthropic. [Scaling Managed Agents: Decoupling the brain from the hands](https://www.anthropic.com/engineering/managed-agents).
 41. <span id="ref-41"></span>SpaceXAI. [Grok Bot for teams and enterprises](https://docs.x.ai/grok-bot/teams-and-enterprises#architecture).
 42. <span id="ref-42"></span>Meta. [How We Built Safety Into Muse](https://research.meta.ai/blog/security-and-safety-for-ai-agents-our-approach-with-muse).
+43. <span id="ref-43"></span>SpaceXAI. [Use the computer and apps](https://docs.grok.com/grok-bot/computer-and-apps).
+44. <span id="ref-44"></span>OpenAI. [Codex source: review policy for computer and browser use through node_repl](https://github.com/openai/codex/blob/e9b4c6967ee308ed1d1880ec36e3fda183c1a9ac/codex-rs/prompts/templates/guardian/node_repl_policy.md).
 {: .reference-list}

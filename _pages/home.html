@@ -1,0 +1,24 @@
+---
+layout: default
+permalink: /
+title: "Zikai Liu, applied AI engineer"
+excerpt: "Zikai Liu is an applied AI engineer based in San Francisco, focused on agent harnesses, evals, and runtimes."
+redirect_from:
+  - /about/
+  - /about.html
+---
+<section class="me" id="about"><img src="/images/zikai.jpg" width="1100" height="1100" alt="Zikai Liu"><div>
+<p>I’m an applied AI engineer at FurtherAI.</p>
+<p>I grew up in <a href="https://www.google.com/maps/search/?api=1&amp;query=Guangzhou%2C+China">Guangzhou, China</a>, spent four years in <a href="https://www.google.com/maps/search/?api=1&amp;query=St+Andrews%2C+Scotland">St Andrews, UK</a>, and have been in the US for two years. I now live in <a href="https://www.google.com/maps/search/?api=1&amp;query=San+Francisco">San Francisco</a>.</p>
+<p>My path has taken me from venture capital to data to applied AI, where I focus on agent harnesses, evals, and runtimes.</p>
+<p>Outside of work, find me in <a href="https://www.google.com/maps/search/?api=1&amp;query=CoRo+Coffee+Room+2324+Fifth+Street+Berkeley">coffee shops</a>, on <a href="https://www.google.com/maps?cid=7326452347255515209">tennis courts</a>, or in the mountains. <a href="mailto:{{ site.author.email }}">Email me</a>.</p>
+</div></section>
+<section class="work" id="work">
+<article class="item"><div><h2><a href="https://www.youtube.com/watch?v=1JJlE81WMmI">How OpenAI’s Skydive Works (and Why It’s So Fast)</a></h2><p class="meta">Video, 50 minutes, December 2026</p><p>What happens between a request and a click: how commands reach the Mac, what it stores, and how Skydive checks its work. In one test, <a href="https://www.youtube.com/watch?v=1JJlE81WMmI&amp;t=1806s">four clicks hit the wrong tile</a> and the Mac still reported success.</p></div><a class="thumb" href="https://www.youtube.com/watch?v=1JJlE81WMmI" tabindex="-1" aria-hidden="true"><img src="https://i.ytimg.com/vi/1JJlE81WMmI/maxresdefault.jpg" width="1280" height="720" alt=""></a></article>
+<article class="item"><div><h2><a href="/multi-agent-routing/">Multi-agent systems: How models and harnesses evolve together</a></h2><p class="meta">Article, updated October 2026</p><p>How agents divide work and share context. One detail that catches people: in Codex, sending an idle agent a message doesn’t start it.</p></div>
+<svg viewBox="0 0 520 190" role="img" aria-label="send_message is delivered and the agent stays idle. followup_task starts a turn."><g fill="currentColor"><text class="lab" x="0" y="16">Main agent</text><text class="lab" x="520" y="16" text-anchor="end">Second agent</text><text x="260" y="62" text-anchor="middle">send_message</text><text x="260" y="130" text-anchor="middle">followup_task</text></g><g stroke="currentColor" fill="none" stroke-width="1.5"><path d="M36 28V184"/><path d="M484 28V138" stroke-dasharray="3 5"/><path d="M36 72H476M36 140H476"/><path d="M468 67l8 5-8 5M468 135l8 5-8 5"/></g><rect x="477" y="140" width="14" height="44" fill="var(--blue)"/><g fill="var(--mut)"><text class="lab" x="464" y="92" text-anchor="end">delivered, still idle</text><text class="lab" x="464" y="162" text-anchor="end">starts a turn</text></g></svg></article>
+<article class="item"><div><h2><a href="/agent-loop/">The Agent Loop Explained</a></h2><p class="meta">Article, January 2026</p><p>Tools, state, routing and sandboxes from first principles. When Codex compacts a long session, your recent messages stay, up to a limit. Tool output survives only if the summary mentions it.</p></div>
+<div class="pair"><div><b>Before compaction</b><div>user: fix the date test</div><div class="out">tool: 1 failed, line 42</div><div class="out">tool: edited dates.py</div><div>user: keep the names</div></div><div><b>After</b><div>user: fix the date test</div><div>user: keep the names</div><div class="sum">user: [summary]</div></div></div></article>
+<article class="item"><div><h2><a href="https://github.com/kerryzl77/wechat-agent-skill">wechat-agent-skill</a></h2><p class="meta">Code, Python</p><p>Lets a local agent read chats and send WeChat messages on macOS. It says “sent” only after finding the message in two places.</p></div>
+<table><thead><tr><th scope="col">Check after sending</th><th scope="col">Found</th></tr></thead><tbody><tr><td>Message on the screen</td><td>yes</td></tr><tr><td>Message in the database</td><td>yes</td></tr><tr><td>Report to the agent</td><td>sent</td></tr></tbody></table></article>
+</section>
