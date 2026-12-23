@@ -1,3 +1,3 @@
 (()=>{const h=document.documentElement,b=document.querySelector('.theme'),m=matchMedia('(prefers-color-scheme:dark)');
-const now=()=>h.dataset.theme||(m.matches?'dark':'light'),label=()=>{b.textContent=now()==='dark'?'Light':'Dark';b.setAttribute('aria-label','Use '+b.textContent.toLowerCase()+' colours')};
+const now=()=>h.dataset.theme||(m.matches?'dark':'light'),label=()=>{const to=now()==='dark'?'light':'dark',t='Use '+to+' colours';b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true">'+(to==='dark'?'<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>':'<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/>')+'</svg>';b.setAttribute('aria-label',t);b.title=t};
 b.hidden=false;label();m.addEventListener('change',label);b.onclick=()=>{const t=now()==='dark'?'light':'dark';h.dataset.theme=t;try{localStorage.setItem('theme',t)}catch(e){}label()}})();
