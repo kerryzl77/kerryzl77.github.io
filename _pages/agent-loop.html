@@ -5,12 +5,12 @@ title: "The Agent Loop Explained: How Modern LLM Apps Orchestrate Tools"
 excerpt: "A first-principles guide to tools, state, MCP, routing, delegation, tracing, and sandboxed coding agents."
 date: 2026-01-02
 last_modified_at: 2026-12-22
+next_page: /deeplearning-julia/
 minutes: 29
 share_image: share-agent-loop.png
 ---
 {% raw %}<p id="agent-loop-opening">Agentic AI was undoubtedly the hottest label of 2025—and continues to gain momentum in 2026. But if the underlying model is still next-token prediction, what changed such that Cursor and Claude Code suddenly feel autonomous? When I first tried to understand what an agent is, three questions puzzled me: what distinguishes an agent from a chatbot or a deterministic workflow, what did LLMs add that makes this pattern work in production, and if we already have function calling, why do we need MCP at all?</p>
 <p id="agent-loop-opening-2">This post is my attempt to answer those questions end-to-end—by grounding everything in a concrete execution model you can actually implement and debug. It also walks through implementing and debugging a real agent loop—tool calls, approvals, memory/state, multi-agent handoffs, and "agentic" runtimes—by reading a run log end-to-end, using live examples from the OpenAI Agents SDK and the Claude Agent SDK. We'll start by defining the 4 primitives, then add state + MCP, cover scaling (routing + delegation), and finish with 3 runnable case studies.</p>
-<p>This post is updated as of Feb 2026, and exact model names, tool availability, and SDK/API examples can change over time.</p>
 <div class="call"><p><strong>TL;DR</strong></p>
 <ul><li>LLMs <strong>propose actions</strong>; runtimes <strong>execute</strong> them.</li>
 <li>A practical agent mental model is a while loop over model + tools + state + stop policy.</li>

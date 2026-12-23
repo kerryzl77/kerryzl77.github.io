@@ -6,6 +6,7 @@ modified: 2026-10-01
 last_modified_at: 2026-12-22
 permalink: /multi-agent-routing/
 excerpt: "How agents divide work, share context, and communicate—and how these designs change as models improve."
+next_page: /agent-loop/
 minutes: 17
 share_image: share-multi-agent.png
 tags:

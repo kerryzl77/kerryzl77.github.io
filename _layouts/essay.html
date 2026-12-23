@@ -11,4 +11,9 @@ layout: default
 <div class="prose">
 {{ content }}
 </div>
+{% if page.next_page %}{% assign all = site.pages | concat: site.posts %}{% assign n = all | where: "url", page.next_page | first %}<nav class="end" aria-label="More">
+<p class="meta">Next article</p>
+<p class="nx"><a href="{{ n.url | relative_url }}">{{ n.title }}</a></p>
+<p class="also"><a href="{{ '/year-archive/' | relative_url }}">All writing</a> <a href="mailto:{{ site.author.email }}">Email me</a></p>
+</nav>{% endif %}
 </article>
