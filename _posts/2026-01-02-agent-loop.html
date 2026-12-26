@@ -29,7 +29,7 @@ share_image: share-agent-loop.png
 <li><strong>Tools</strong>: capabilities the runtime can invoke on the model’s behalf.</li>
 </ul>
 </div>
-<div id="agent-loop-production-runtime-model"><figure class="fig"><a href="/Agent/The%20Agent%20Loop%20Explained%20How%20Modern%20LLM%20Apps%20Orche/The%20Agent%20Loop%20-%20Production%20Runtime%20Model.png"><img src="/Agent/The%20Agent%20Loop%20Explained%20How%20Modern%20LLM%20Apps%20Orche/The%20Agent%20Loop%20-%20Production%20Runtime%20Model.png" width="4360" height="1854" alt="Agent loop production runtime model" loading="lazy"></a><figcaption>Production runtime model</figcaption></figure>
+<div id="agent-loop-production-runtime-model"><figure class="fig"><a href="/Agent/The%20Agent%20Loop%20Explained%20How%20Modern%20LLM%20Apps%20Orche/The%20Agent%20Loop%20-%20Production%20Runtime%20Model.png"><img src="/Agent/The%20Agent%20Loop%20Explained%20How%20Modern%20LLM%20Apps%20Orche/The%20Agent%20Loop%20-%20Production%20Runtime%20Model.png" width="4360" height="1854" alt="The agent runtime sits in the middle. It takes the user’s request, sends tool calls to tools, appends results to the state log, which becomes the model’s next input, and returns the final answer. Policy can allow or block the runtime and tools. Observability covers the runtime, tools, state and model." loading="lazy"></a><figcaption>Production runtime model</figcaption></figure>
 </div>
 <h2 id="s01-first-principles">1. First principles — What the model is (and isn’t)</h2>
 <p>Given that an LLM is fundamentally doing next-token prediction, “function calling” is just the model being trained to reliably emit a <strong>structured action format</strong> (a tool call) when the situation calls for it.</p>
@@ -43,7 +43,7 @@ share_image: share-agent-loop.png
 <li>the history extends with each turn—including tool call responses and model reasoning,</li>
 <li>the loop continues until the model decides it's done (or an external condition triggers: max turns, budget, or a policy gate).</li>
 </ul>
-<figure class="fig tall"><a href="/Agent/The%20Agent%20Loop%20Explained%20How%20Modern%20LLM%20Apps%20Orche/image.png"><img src="/Agent/The%20Agent%20Loop%20Explained%20How%20Modern%20LLM%20Apps%20Orche/image.png" width="2812" height="4744" alt="OpenAI tool call loop" loading="lazy"></a><figcaption><a class="cite" id="cite-1" href="#ref-1">[1]</a> OpenAI Tool Call</figcaption></figure>
+<figure class="fig tall"><a href="/Agent/The%20Agent%20Loop%20Explained%20How%20Modern%20LLM%20Apps%20Orche/image.png"><img src="/Agent/The%20Agent%20Loop%20Explained%20How%20Modern%20LLM%20Apps%20Orche/image.png" width="2812" height="4744" alt="Flowchart: send the request, the model responds, then check for tool calls. If there are any, run them, add the results to the history and send again. If there are none, return the final message." loading="lazy"></a><figcaption><a class="cite" id="cite-1" href="#ref-1">[1]</a> OpenAI Tool Call</figcaption></figure>
 <h2 id="s02-agent-loop">2. The agent loop — The smallest useful orchestration</h2>
 <p>While people define "agent" differently—an LLM with tools, an LLM that can take actions—I define an agent as a <strong>control loop</strong> around a <strong>model</strong>, a <strong>tool environment</strong>, <strong>state</strong>, and a <strong>stop policy</strong>. If you skim the OpenAI Agents SDK, the <code>Runner</code> in <a class="cite" href="#ref-12" id="cite-12">[12]</a> is basically an implementation of that loop: take the current state, ask the model what to do next, optionally run tools, then feed results back and repeat.</p>
 <p>There are various agent prompting methods—Chain of Thought [CoT] reasoning <a class="cite" href="#ref-18" id="cite-18">[18]</a>, multi-agent (deep research) system <a class="cite" href="#ref-19" id="cite-19">[19]</a>, and others. Here, we'll use the foundational ReAct framework as our running example:</p>
@@ -198,13 +198,13 @@ share_image: share-agent-loop.png
 </ul>
 </div>
 <h3 id="s07-1-router-handoff">7.1 Router/Triage → Handoff (transfer control)</h3>
-<p>This is the customer-support archetype: a triage agent decides “billing vs refund vs tech support,” then hands off to the specialist. OpenAI <a class="cite" href="#ref-8" id="cite-8-2">[8]</a> describe this as the way to keep prompts short and let each agent stay focused.</p>
+<p>This is the customer-support archetype: a triage agent decides “billing vs refund vs tech support,” then hands off to the specialist. OpenAI <a class="cite" href="#ref-8" id="cite-8-2">[8]</a> describes this as the way to keep prompts short and let each agent stay focused.</p>
 <p>Why it works: each specialist agent gets a smaller toolset + cleaner context, and you stop contaminating one mega-context with every domain.</p>
 <h3 id="s07-2-manager-worker">7.2 Manager/Worker (parallel decomposition)</h3>
 <p>This is “deep research”: one manager breaks a task into (mostly) non-overlapping subtasks, dispatches workers, then synthesizes. OpenAI’s <a class="cite" href="#ref-8" id="cite-8-3">[8]</a> practical guide presents manager/worker decomposition as a standard way to scale breadth-heavy tasks.</p>
 <p>When it wins: research + data gathering + multi-doc synthesis, where parallelism is real and you can validate sub-results independently.</p>
 <h3 id="s07-3-agent-as-tool">7.3 Agent-as-tool / sub-agents (delegate, return control)</h3>
-<p><strong>This is the coding-agent pattern:</strong> the main agent keeps the overall thread (goal, constraints, repo state), but calls specialist sub-agents for focused work. A concrete example from Claude: <strong>code review as a sub-agent</strong>—you want the reviewer to see the full edit history / diffs and reason deeply about correctness, while keeping the main code-generation loop’s context clean and on-track. Claude’s sub-agent docs <strong><a class="cite" href="#ref-7" id="cite-7">[7]</a></strong> advocate this as a <strong>context hygiene + specialization</strong> strategy. On the OpenAI side, the same idea shows up as <strong>“agent-as-tool”</strong>: in the Agents SDK, you can expose an agent as a tool via <code>Agent.as_tool()</code> (see <code>Agent</code> in <strong><a class="cite" href="#ref-11" id="cite-11">[11]</a></strong>), so the orchestrator can delegate a subtask and then continue driving. In OpenCode (<a class="cite" href="#ref-23" id="cite-23">[23]</a> task.ts), a subagent is typically invoked via the Task tool, and it runs in a separate child session (so it inherits the parent session). Subagent tool access is usually restricted on purpose (e.g., cannot read or edit todo plan), so the subagent behaves like a controlled I/O unit, instead of "another full agent that can do anything," while still keeping the main controller's plan/state clean.</p>
+<p><strong>This is the coding-agent pattern:</strong> the main agent keeps the overall thread (goal, constraints, repo state), but calls specialist sub-agents for focused work. A concrete example from Claude: <strong>code review as a sub-agent</strong>—you want the reviewer to see the full edit history / diffs and reason deeply about correctness, while keeping the main code-generation loop’s context clean and on-track. Claude’s sub-agent docs <strong><a class="cite" href="#ref-7" id="cite-7">[7]</a></strong> advocate this as a <strong>context hygiene + specialization</strong> strategy. On the OpenAI side, the same idea shows up as <strong>“agent-as-tool”</strong>: in the Agents SDK, you can expose an agent as a tool via <code>Agent.as_tool()</code> (see <code>Agent</code> in <strong><a class="cite" href="#ref-11" id="cite-11">[11]</a></strong>), so the orchestrator can delegate a subtask and then continue driving. In OpenCode (<a class="cite" href="#ref-23" id="cite-23">[23]</a> task.ts), a subagent is typically invoked via the Task tool, and it runs in a separate child session (linked to the parent session by its ID). Subagent tool access is usually restricted on purpose (e.g., cannot read or edit todo plan), so the subagent behaves like a controlled I/O unit, instead of "another full agent that can do anything," while still keeping the main controller's plan/state clean.</p>
 <p>Why it’s powerful: you get specialization <strong>without losing the main controller’s plan/state</strong>. And you can bound sub-agent I/O (often via structured outputs), which keeps orchestration more deterministic even when the inner reasoning isn’t.</p>
 <h3 id="s07-4-prompt-delegation">7.4 Prompt delegation — dynamic system prompts (environment + scoped rules)</h3>
 <p>Another common failure in agent loops is <strong>context drift</strong>: with sub-agents, tool calls, or history compaction, the agent gradually "forgets" the live execution state—where it is in the repo (CLI navigation is implicit: <code>cd</code>, <code>ls</code>, <code>rg</code>), what rules apply, and what <em>today</em> is (which matters the moment you do a web search and ask for the state of the art).</p>
@@ -223,21 +223,21 @@ share_image: share-agent-loop.png
 <ul><li>Output is a list of typed Items: <code>message</code>, <code>reasoning</code>, <code>function_call</code>, <code>function_call_output</code>, etc.</li>
 <li>This is the “unifying trick”: <strong>context becomes a log of actions</strong>, not just chat text.</li>
 </ul>
-<details class="more"><summary>Response API vs Chat Completion API in Tool Call</summary>
+<details class="more"><summary>Responses API vs Chat Completions API in Tool Call</summary>
 <div class="call"><p>For Responses, <code>name/description/parameters </code>are top-level on the tool definition (no nested <code>function</code> key).</p>
 </div>
-<p><strong>Response API vs Chat Completions API (tool call shape)</strong></p>
+<p><strong>Responses API vs Chat Completions API (tool call shape)</strong></p>
 <div class="code"><div class="bar"><span>Python</span><button type="button" class="copy js">Copy</button></div><pre><code><span><i># Chat Completions tool schema shape</i>
 </span><span>{
 </span><span style="--n:2"><b>  </b>"type": "function",
 </span><span style="--n:2"><b>  </b>"function": {
 </span><span style="--n:4"><b>    </b>"name": "get_weather",
 </span><span style="--n:4"><b>    </b>"description": "Determine weather in my location",
-</span><span style="--n:4"><b>    </b>"strict": true,
+</span><span style="--n:4"><b>    </b>"strict": True,
 </span><span style="--n:4"><b>    </b>"parameters": {
 </span><span style="--n:6"><b>      </b>"type": "object",
 </span><span style="--n:6"><b>      </b>"properties": {"location": {"type": "string"}},
-</span><span style="--n:6"><b>      </b>"additionalProperties": false,
+</span><span style="--n:6"><b>      </b>"additionalProperties": False,
 </span><span style="--n:6"><b>      </b>"required": ["location"]
 </span><span style="--n:4"><b>    </b>}
 </span><span style="--n:2"><b>  </b>}
@@ -251,7 +251,7 @@ share_image: share-agent-loop.png
 </span><span style="--n:2"><b>  </b>"parameters": {
 </span><span style="--n:4"><b>    </b>"type": "object",
 </span><span style="--n:4"><b>    </b>"properties": {"location": {"type": "string"}},
-</span><span style="--n:4"><b>    </b>"additionalProperties": false,
+</span><span style="--n:4"><b>    </b>"additionalProperties": False,
 </span><span style="--n:4"><b>    </b>"required": ["location"]
 </span><span style="--n:2"><b>  </b>}
 </span><span>}
@@ -592,11 +592,11 @@ share_image: share-agent-loop.png
 <p>The agent uses terminal tools to check its own work: run tests, inspect outputs, compare diffs. This feedback loop lets the agent iterate toward correctness rather than emit code and stop.</p>
 <p>In <code>examples/tool_permission_callback.py</code> <a class="cite" href="#ref-15" id="cite-15">[15]</a>, the run log shows both layers in action:</p>
 <table class="text"><thead><tr><th scope=col>Step</th><th scope=col>Layer</th><th scope=col>What happened</th></tr></thead><tbody>
-<tr><td>Agent attempts <code>Write</code> to <code>/Users/user_name/hello.py</code></td><td>Safety gate</td><td>Redirected → <code>./safe_output/hello.py</code></td></tr>
-<tr><td>Agent runs <code>python3 hello.py</code></td><td>Safety gate</td><td>Allowed (matches bash allowlist)</td></tr>
+<tr><td>Agent attempts <code>Write</code> to <code>/Users/<wbr>user_name/<wbr>hello.py</code></td><td>Safety gate</td><td>Redirected → <code>./safe_output/<wbr>hello.py</code></td></tr>
+<tr><td>Agent runs <code>python3 hello.py</code></td><td>Safety gate</td><td>Allowed (no dangerous pattern matched)</td></tr>
 <tr><td>Agent re-runs from safe path, checks output</td><td>Verification</td><td>Agent confirms script works</td></tr>
 </tbody></table>
-<p>In practice, you want both <strong>Deterministic policy</strong> which controls what <em>can</em> happen and <strong>agent-driven verification</strong> that confirms what <em>did</em> happen worked</p>
+<p>In practice, you want both: <strong>deterministic policy</strong>, which controls what <em>can</em> happen, and <strong>agent-driven verification</strong>, which confirms that what <em>did</em> happen worked.</p>
 <div class="code out"><div class="bar"><span>Transcript</span></div><pre><code><span>💬 Claude: Now let me create the hello world Python script:
 </span><span>
 </span><span>🔧 Tool Permission Request: Write
@@ -660,7 +660,7 @@ share_image: share-agent-loop.png
 <h3 id="s11-1-tool-schema-overload">11.1 Where it breaks first: tool schema overload</h3>
 <p>If you choose the “prompted tool calling” route, you typically end up stuffing <em>all</em> tool definitions (names, parameters, descriptions) into the system prompt so the model can produce valid calls.</p>
 <p>This is the <strong>context overload</strong> issue people hit in early versions of coding agents (Claude Code is a good example): once you have 20+ tools (or worse, hundreds), you burn tokens on tool schemas, and tool selection starts to degrade.</p>
-<p>So how do we deal with it? That’s exactly what we’ll answer in <a href="#s06-scaling-up">section 6</a> (tool overload + routing + “tool search” / tool catalog retrieval).</p>
+<p>So how do we deal with it? That’s exactly what we answered in <a href="#s06-scaling-up">section 6</a> (tool overload + routing + “tool search” / tool catalog retrieval).</p>
 <h2 id="s12-references">12. References</h2>
 <ol class="refs"><li id="ref-1">OpenAI. <a href="https://platform.openai.com/docs/guides/function-calling">Function Calling Guide</a>. <span class="back">back to text <a href="#cite-1" aria-label="Reference 1, back to mention 1">1</a> <a href="#cite-1-2" aria-label="Reference 1, back to mention 2">2</a></span></li>
 <li id="ref-2">Shunyu Yao et al. <a href="https://arxiv.org/pdf/2210.03629">ReAct Paper</a>. <span class="back"><a href="#cite-2" aria-label="Reference 2, back to the text">back to text</a></span></li>

@@ -57,7 +57,7 @@ share_image: share-julia.png
 <li>The test set shapes are 28×28×10000 for images and 10000 for labels.</li>
 </ul>
  <p><strong>Preprocessing step</strong>: in this case, <code>train_x</code> and <code>test_x</code> might be of type <code>N0f8</code> (normalized 8-bit fixed-point) or <code>UInt8</code> representing pixel intensities. We’ll convert them to <code>Float32</code> for Flux, and also normalize pixel values to the 0-1 range if they aren’t already. (Often, <code>MLDatasets</code> provides the images already as Float32 in [0,1].)</p>
- <p><strong>One-Hot Encoding</strong>: Tune labels for multi-class classification. It means representing each label as a vector of length 10 (for digits 0-9) that has a 1 in the position corresponding to the digit and 0 in all other positions. For example, label <code>3</code> becomes <code>[0,0,0,1,0,0,0,0,0,0]</code>. Flux provides a convenient <code>onehotbatch</code> function to do this conversion for a batch of labels.</p>
+ <p><strong>One-Hot Encoding</strong>: Turn labels into vectors for multi-class classification. It means representing each label as a vector of length 10 (for digits 0-9) that has a 1 in the position corresponding to the digit and 0 in all other positions. For example, label <code>3</code> becomes <code>[0,0,0,1,0,0,0,0,0,0]</code>. Flux provides a convenient <code>onehotbatch</code> function to do this conversion for a batch of labels.</p>
   <div id="cb3" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>train_x = Float32.(train_x);
 </span><span>test_x  = Float32.(test_x);
 </span><span>
@@ -115,7 +115,7 @@ share_image: share-julia.png
 </span><span>Dense{typeof(relu), Matrix{Float32}, Vector{Float32}}
 </span></code></pre></div>
  <p>indicates that the layer uses the relu activation function, with a weight matrix of type Matrix{Float32} and a bias vector of type Vector{Float32}</p>
- <p>As discussed in <a href="https://stat244.berkeley.edu/spring-2025/notes/notes8.html">Notes 8 GPUs</a>, we could write custom CUDA kernels in Julia to accelerate operations in training loop. Given that most operations (matrix multiples, convolutions, etc.) are highly optimized using libraries like cuDNN already, one common target is the <strong>activation function</strong>. A simple demo in Appendix.</p>
+ <p>As discussed in <a href="https://stat244.berkeley.edu/spring-2025/notes/notes8.html">Notes 8 GPUs</a>, we could write custom CUDA kernels in Julia to accelerate operations in training loop. Given that most operations (matrix multiplies, convolutions, etc.) are highly optimized using libraries like cuDNN already, one common target is the <strong>activation function</strong>. A simple demo in Appendix.</p>
  <p>At this point, <code>model</code> is a Flux model that we can call like a function. For example, <code>model(train_x[:,:,1:5])</code> would output predictions for the first 5 images (though they would be untrained, random predictions initially). We haven’t trained the model yet, so if we tried to predict, the outputs would be basically random relative to the true labels. Training will adjust the weights to make these predictions meaningful.</p>
   <h4 id="gpu-cpu-tensor">GPU &amp; CPU Tensor</h4>
   <div id="cb8" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>@time cpu_predictions = model(test_x);
@@ -196,7 +196,7 @@ share_image: share-julia.png
 <li>Manually write a loop using <code>Flux.gradient</code> and update the parameters (As we will see in Model Checkpointing example).</li>
 <li>Use mini-batches for efficiency (especially for large datasets) via <code>Flux.Data.DataLoader</code> to batch and shuffle data</li>
 </ul>
- <p>For simplicity, we’ll use <code>train!</code> along with a DataLoader for mini-batching. This way, we can train in batches (say 128 images at a time) rather than one image at a time or the entire dataset at once, compromising speed and stability.</p>
+ <p>For simplicity, we’ll use <code>train!</code> along with a DataLoader for mini-batching. This way, we can train in batches (say 128 images at a time) rather than one image at a time or the entire dataset at once, balancing speed and stability.</p>
  <p>Let’s create a DataLoader for our training data and run a training loop for a certain number of epochs:</p>
   <div id="cb16" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>using Flux.Data: DataLoader
 </span><span>using Plots
@@ -230,7 +230,7 @@ share_image: share-julia.png
  <p><strong>Explanation</strong>: We constructed <code>train_loader</code> by passing a tuple <code>(train_x, train_y_onehot)</code> to <code>DataLoader</code>, with a batch size of 128 and <code>shuffle=true</code> to randomize order each epoch. In the training loop, for each epoch we loop over <code>train_loader</code>, which yields batches <code>(x_batch, y_batch)</code> of size 128. We then call <code>Flux.train!(loss_function, parameters, [(x_batch, y_batch)], opt)</code> to perform parameter updates for that batch. The <code>train!</code> function will compute the gradient of <code>loss_function(x_batch, y_batch)</code> with respect to <code>parameters</code> and update them using the Adam optimizer.</p>
  <p>We print sample training loss on a subset of data after each epoch. As the epochs progress, we observe the loss decreasing, indicating that the model is learning.</p>
  <p><strong>Note</strong>: With 5 epochs and a batch size of 128 on 60k examples, that’s about 5 * (60000/128) ≈ 5 * 469 batches, which is quite manageable on CPU for a small network and even faster with GPU (CuArrays).</p>
- <p><strong>Note</strong>: Training process above is its <strong>in-place</strong> modification of the model parameters, as demonstrated by the successive execution of two training phases: an initial run with 5 epochs followed by a subsequent run with 10 epochs. Flux performs parameter updates directly on the existing parameters object, accessed via <code>Flux.params(model)</code>.</p>
+ <p><strong>Note</strong>: The training process above modifies the model parameters <strong>in place</strong>, as demonstrated by the successive execution of two training phases: an initial run with 5 epochs followed by a subsequent run with 10 epochs. Flux performs parameter updates directly on the existing parameters object, accessed via <code>Flux.params(model)</code>.</p>
    <h3 id="evaluating-the-model">Evaluating the Model</h3>
  <p>After training, we should assess how well the model generalizes to unseen data — in this case, the 10,000 images in our test set (which were not used for training). We’ll use the trained model to predict labels for the test images and then compute the accuracy: the fraction of images for which the predicted label matches the true label. Few ways to get predictions:</p>
  <ul><li>We could get the raw scores from the model and take the index of the highest score (since the highest logit corresponds to the most likely class).</li>
@@ -362,7 +362,7 @@ share_image: share-julia.png
  <p>During updates, gradients are cast to FP32 so that the weight update 𝑤 = 𝑤 − 𝜂 × grad is computed in higher precision.</p>
   <h3 id="the-problem-with-pure-fp16-training">The Problem with Pure FP16 Training</h3>
  <p>When casting both data and model parameters entirely to FP16—especially when also normalizing inputs (e.g. dividing by 255)— risk running into severe precision issues.</p>
- <p>FP16 only provides about 3 decimal digits of precision, and small gradient values or scaling operations can cause underflow or rounding errors that accumulate during backpropagation. resulting in <code>NaN</code> or <code>Inf</code> loss.</p>
+ <p>FP16 only provides about 3 decimal digits of precision, and small gradient values or scaling operations can cause underflow or rounding errors that accumulate during backpropagation, resulting in <code>NaN</code> or <code>Inf</code> loss.</p>
  <div class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span><i># Convert model parameters to FP16</i>
 </span><span>to_float16(x) = x isa AbstractArray ? Float16.(x) : x
 </span><span>model_f16 = fmap(to_float16, model) |&gt; gpu
@@ -494,7 +494,7 @@ share_image: share-julia.png
 </tbody></table>
  </div> </div>
  <p>Things to consider</p>
- <ol><li><a href="https://computing.stat.berkeley.edu/tutorial-parallelization/parallel-python#6-using-the-gpu-via-pytorch">The GPU memory is separate from CPU memory</a>, and transferring data from the CPU to GPU (or back) is often more costly than doing the computation on the GPU.</li>
+ <ol><li><a href="https://computing.stat.berkeley.edu/tutorial-parallelization/parallel-python#using-the-gpu-via-pytorch">The GPU memory is separate from CPU memory</a>, and transferring data from the CPU to GPU (or back) is often more costly than doing the computation on the GPU.</li>
 <li>On the other hand, GPUs can process these lower-precision operations (FP16) faster—sometimes leveraging specialized hardware like <a href="https://www.nvidia.com/en-us/data-center/tensor-cores/">Tensor Cores</a> (Processing unit in A100, H100 etc) —which results in a significant speed-up.</li>
 </ol>
    <h4 id="memory-speed">Memory &amp; Speed</h4>
@@ -562,7 +562,7 @@ share_image: share-julia.png
 </ul>
    <h4 id="gradient-scaling-optional">Gradient Scaling (Optional)</h4>
  <p>In some cases, especially when the loss is very small, you might apply a loss scaling factor to prevent gradient underflow in FP16.</p>
- <ol><li><strong>Add a loss scaling factor</strong> which multiply the loss before backpropagation</li>
+ <ol><li><strong>Add a loss scaling factor</strong> which multiplies the loss before backpropagation</li>
 <li><strong>Modify loss function</strong> to return both scaled loss (backpropagation) and unscaled loss (monitoring)</li>
 <li><strong>Update the master model weight</strong> in unscaled FP32 precision and copy it back to FP16</li>
 </ol>
@@ -597,6 +597,7 @@ share_image: share-julia.png
 </span><span style="--n:12"><b>            </b>p16 .= Float16.(p32)  <i># Sync updated FP32 master to FP16 model</i>
 </span><span style="--n:8"><b>        </b>end
 </span><span style="--n:4"><b>    </b>end
+</span><span>end
 </span></code></pre></div>
   <p>Change to</p>
   <div id="cb26" class="code"><div class="bar"><span>Julia</span><button type="button" class="copy js">Copy</button></div><pre><code><span>for epoch in 1:epochs
@@ -618,6 +619,7 @@ share_image: share-julia.png
 </span><span style="--n:12"><b>            </b>p16 .= Float16.(p32)
 </span><span style="--n:8"><b>        </b>end
 </span><span style="--n:4"><b>    </b>end
+</span><span>end
 </span></code></pre></div>
     <h3 id="references">References</h3>
  <ul><li><a href="https://www.dropbox.com/scl/fi/xk8bc4l68oyuxhbzsnrwh/Case-Mixed-Precision-Training-NeurIPS-Expo.pdf?rlkey=jee9fp9mkus03pinbb6xj5kqz&amp;e=3&amp;dl=0">NVIDIA Mixed Precision Training Guidelines</a></li>
